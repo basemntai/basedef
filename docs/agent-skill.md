@@ -2,7 +2,7 @@
 
 [Docs](README.md) · [Skill source](../skills/basedef/SKILL.md) · [Agent Skills specification](https://agentskills.io/specification)
 
-Skill **v1.16.0** targets **basedef v0.16.0**. It covers [SSH and Docker operator access](access-policy.md), [CI Deploy keys](ci-recipes.md), [developer Wire access](wire-join.md), [private iroh relays](iroh.md#use-your-own-relays), [experimental Alderson ingress](ingress.md#experimental-alderson), [Deploy locks](deployments.md#automatic-deploy-locks), [upgrades](upgrading.md) and [logs](logging.md). It distinguishes [private SSH setup](opkssh.md) on existing Linux Hosts from cloud-init on new VPSs, and explains local Deploy previews, JSON and JSONL. It is not the **Host agent**. Installing or updating the skill neither installs the `basedef` binary nor authorizes changes.
+Skill **v1.16.1** targets **basedef v0.16.1**. It covers [SSH and Docker operator access](access-policy.md), [CI Deploy keys](ci-recipes.md), [developer Wire access](wire-join.md), [private iroh relays](iroh.md#use-your-own-relays), [experimental Alderson ingress](ingress.md#experimental-alderson), [Deploy locks](deployments.md#automatic-deploy-locks), [upgrades](upgrading.md) and [logs](logging.md). It distinguishes [private SSH setup](opkssh.md) on existing Linux Hosts from cloud-init on new VPSs, and explains local Deploy previews, JSON and JSONL. It is not the **Host agent**. Installing or updating the skill neither installs the `basedef` binary nor authorizes changes.
 
 ## Install from GitHub
 

@@ -48,7 +48,7 @@ Operators normally use Docker over SSH or the context for `address: local`. `BAS
 
 ## Local CLI updates
 
-`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.16.0` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For a Host, use `basedef --host api host upgrade` instead.
+`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.16.1` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For a Host, use `basedef --host api host upgrade` instead.
 
 ## Project and Manifest
 

@@ -40,7 +40,7 @@ Use an explicit immutable version in split builds. Without one, a prebuilt opera
 
 ## Local CLI updates
 
-Run `basedef --version` and confirm `upgrade` in the installed command list. Use `basedef --json upgrade --check` without project or Host selectors. Inspect `path`, `current`, `target` and `available`. Check `BASEDEF_VERSION` and trust the source in `BASEDEF_DOWNLOAD_BASE` before downloading code. With approval, `basedef upgrade` installs a newer released CLI; `--version v0.16.0` selects a pin. Verify `updated` and the installed version. This does not upgrade Host components or update an existing Wire worker. To replace a running worker's binary, leave and rejoin at an approved time. Don't change CI build pins implicitly.
+Run `basedef --version` and confirm `upgrade` in the installed command list. Use `basedef --json upgrade --check` without project or Host selectors. Inspect `path`, `current`, `target` and `available`. Check `BASEDEF_VERSION` and trust the source in `BASEDEF_DOWNLOAD_BASE` before downloading code. With approval, `basedef upgrade` installs a newer released CLI; `--version v0.16.1` selects a pin. Verify `updated` and the installed version. This does not upgrade Host components or update an existing Wire worker. To replace a running worker's binary, leave and rejoin at an approved time. Don't change CI build pins implicitly.
 
 ## Agent upgrades
 

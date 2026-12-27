@@ -26,7 +26,7 @@ registry:
 
 Save as `.github/workflows/ship-api.yml`. Create [protected environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) `api-publish` and `production`, restricted to `main`. Require independent approval for production. Store `API_PUSH_TOKEN` only in `api-publish` and `BASEDEF_API_DEPLOY_KEY` only in `production`. Protect the workflow, [hooks](hooks.md), Dockerfile and image inputs from untrusted changes.
 
-Use `basedef-x86_64-unknown-linux-musl.gz` from the [v0.16.0 release](https://github.com/kush-js/basedef/releases/tag/v0.16.0) or your trusted HTTPS mirror. Set repository variables `BASEDEF_CLI_URL` to that asset's fixed URL and `BASEDEF_CLI_SHA256` to its independently reviewed lowercase SHA-256 checksum. The workflow fails if they are missing or wrong. The [checkout action](https://github.com/actions/checkout/releases/tag/v7.0.1) is pinned. YAML aliases repeat the checkout and installation on the clean Deploy runner.
+Use `basedef-x86_64-unknown-linux-musl.gz` from the [v0.16.1 release](https://github.com/kush-js/basedef/releases/tag/v0.16.1) or your trusted HTTPS mirror. Set repository variables `BASEDEF_CLI_URL` to that asset's fixed URL and `BASEDEF_CLI_SHA256` to its independently reviewed lowercase SHA-256 checksum. The workflow fails if they are missing or wrong. The [checkout action](https://github.com/actions/checkout/releases/tag/v7.0.1) is pinned. YAML aliases repeat the checkout and installation on the clean Deploy runner.
 
 ```yaml
 name: Ship API
