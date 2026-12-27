@@ -219,12 +219,18 @@ jobs:
           echo "DIGEST=$digest" >> "$GITHUB_ENV"
       - name: Verify both published platforms against the CLI binaries
         run: |
-          docker buildx imagetools inspect "$IMAGE@$DIGEST" --raw > "$RUNNER_TEMP/index.json"
+          # The publishing login must not hide a private package on a public release.
+          if [[ "${{ github.event.repository.private }}" == "false" ]]; then
+            export DOCKER_CONFIG="$RUNNER_TEMP/anonymous-docker"
+            mkdir -m 700 "$DOCKER_CONFIG"
+          fi
+          docker buildx imagetools inspect "$IMAGE:$RELEASE_TAG" --raw > "$RUNNER_TEMP/index.json"
+          printf '%s  %s\n' "${DIGEST#sha256:}" "$RUNNER_TEMP/index.json" | sha256sum -c -
           for arch in amd64 arm64; do
             child=$(jq -er --arg arch "$arch" '[.manifests[] |
               select(.platform.os=="linux" and .platform.architecture==$arch) |
               .digest] | select(length==1) | .[0]' "$RUNNER_TEMP/index.json")
-            id=$(docker create --platform "linux/$arch" "$IMAGE@$child")
+            id=$(docker create --pull always --platform "linux/$arch" "$IMAGE@$child")
             docker cp "$id:/basedef" "$RUNNER_TEMP/check-$arch"
             docker rm "$id"
             cmp "$RUNNER_TEMP/image/basedef-$arch" "$RUNNER_TEMP/check-$arch"

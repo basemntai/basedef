@@ -4,7 +4,7 @@ description: Configure, deploy and troubleshoot Linux Docker Services with based
 license: MIT
 compatibility: Targets basedef v0.16.2 on Linux, macOS or Windows, deploying to Linux Docker Engines. Automated opkssh access needs a macOS or Linux operator and a Linux Host with OpenSSH server and a supported service manager. Cloud-init generation and Manifest validation are local. Bootstrap and builds require Docker access. Remote operations need authorized Host access.
 metadata:
-  author: kush-js
+  author: basemntai
   version: "1.16.2"
 ---
 
