@@ -138,7 +138,7 @@ fn agent_image(host: &Host, base: &str, offline: bool) -> Result<String> {
         "unsupported agent platform {platform}"
     );
     let version = env!("CARGO_PKG_VERSION");
-    let remote = format!("ghcr.io/kush-js/basedef:v{version}");
+    let remote = format!("ghcr.io/basemntai/basedef:v{version}");
     let packaged = offline || std::env::var_os("BASEDEF_AGENT_BINARY").is_some();
     let id = if !packaged
         && docker(host)?

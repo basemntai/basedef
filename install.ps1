@@ -36,7 +36,7 @@
     }
 
     $root = $env:BASEDEF_DOWNLOAD_BASE
-    if (!$root) { $root = 'https://github.com/kush-js/basedef/releases' }
+    if (!$root) { $root = 'https://github.com/basemntai/basedef/releases' }
     $base = [Uri]::new($root.TrimEnd('/') + '/', [UriKind]::Absolute)
     $local = $root -match '\Afile:///[a-z]:/' -and $base.IsFile -and !$base.IsUnc
     if ((!$local -and $base.Scheme -ne 'https') -or $base.Query -or $base.Fragment) {

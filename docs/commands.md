@@ -48,7 +48,7 @@ Operators normally use Docker over SSH or the context for `address: local`. `BAS
 
 ## Local CLI updates
 
-`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.16.1` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For a Host, use `basedef --host api host upgrade` instead.
+`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.16.2` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For a Host, use `basedef --host api host upgrade` instead.
 
 ## Project and Manifest
 
@@ -184,7 +184,7 @@ Services overlap old and new replicas during rollout. Accessories are stop-first
 
 `ingress` commands act on Hosts in `ingress.hosts` after global selectors (`--host`, `--site`, `--tag`) filter them, and require `ingress` to exist in the local Manifest. `ingress logs` variants accept all [log options](#log-options). For `ingress.alderson` lifecycle rules and verification, see the [Alderson sidecar guide](ingress.md#experimental-alderson).
 
-**Agent image:** `host setup`, `host bootstrap`, `host upgrade` and `setup` use `ghcr.io/kush-js/basedef:v<CLI version>`, never `latest`. A failed pull falls back to the running Linux binary or, on macOS and Windows releases, the embedded Linux payload selected by the target Engine architecture. `--offline` skips the pull; `BASEDEF_AGENT_BINARY` selects a specific matching static binary and also bypasses GHCR. These options only change how the agent is obtained. They do not prevent OS package installs, application pulls or other network access. `--local-image` refers to workload images instead.
+**Agent image:** `host setup`, `host bootstrap`, `host upgrade` and `setup` use `ghcr.io/basemntai/basedef:v<CLI version>`, never `latest`. A failed pull falls back to the running Linux binary or, on macOS and Windows releases, the embedded Linux payload selected by the target Engine architecture. `--offline` skips the pull; `BASEDEF_AGENT_BINARY` selects a specific matching static binary and also bypasses GHCR. These options only change how the agent is obtained. They do not prevent OS package installs, application pulls or other network access. `--local-image` refers to workload images instead.
 
 ### Private SSH options
 

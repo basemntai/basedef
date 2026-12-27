@@ -2,19 +2,19 @@
 
 [Docs](README.md) · [Skill source](../skills/basedef/SKILL.md) · [Agent Skills specification](https://agentskills.io/specification)
 
-Skill **v1.16.1** targets **basedef v0.16.1**. It covers [SSH and Docker operator access](access-policy.md), [CI Deploy keys](ci-recipes.md), [developer Wire access](wire-join.md), [private iroh relays](iroh.md#use-your-own-relays), [experimental Alderson ingress](ingress.md#experimental-alderson), [Deploy locks](deployments.md#automatic-deploy-locks), [upgrades](upgrading.md) and [logs](logging.md). It distinguishes [private SSH setup](opkssh.md) on existing Linux Hosts from cloud-init on new VPSs, and explains local Deploy previews, JSON and JSONL. It is not the **Host agent**. Installing or updating the skill neither installs the `basedef` binary nor authorizes changes.
+Skill **v1.16.2** targets **basedef v0.16.2**. It covers [SSH and Docker operator access](access-policy.md), [CI Deploy keys](ci-recipes.md), [developer Wire access](wire-join.md), [private iroh relays](iroh.md#use-your-own-relays), [experimental Alderson ingress](ingress.md#experimental-alderson), [Deploy locks](deployments.md#automatic-deploy-locks), [upgrades](upgrading.md) and [logs](logging.md). It distinguishes [private SSH setup](opkssh.md) on existing Linux Hosts from cloud-init on new VPSs, and explains local Deploy previews, JSON and JSONL. It is not the **Host agent**. Installing or updating the skill neither installs the `basedef` binary nor authorizes changes.
 
 ## Install from GitHub
 
 Run this in the **application project** where the coding agent should use the skill. The [Skills CLI](https://github.com/vercel-labs/skills#readme) requires Node.js 22.20 or newer with `npx`. Review the skill and choose your agent when prompted.
 
 ```sh
-npx skills add kush-js/basedef --list
-npx skills add kush-js/basedef --skill basedef
+npx skills add basemntai/basedef --list
+npx skills add basemntai/basedef --skill basedef
 npx skills list
 ```
 
-To target one agent explicitly use, for example, `npx skills add kush-js/basedef --skill basedef --agent codex --project`. Use `--global` instead of `--project` only for a user-wide installation.
+To target one agent explicitly use, for example, `npx skills add basemntai/basedef --skill basedef --agent codex --project`. Use `--global` instead of `--project` only for a user-wide installation.
 
 ## Update an existing installation
 
@@ -70,9 +70,9 @@ Confirm the installed `SKILL.md` includes the `name` and `description` frontmatt
 There is **no separate upload or npm package** for a public repository skill.
 
 1. Put the entry point at `skills/basedef/SKILL.md`. Keep `name: basedef` identical to the directory name, describe when to activate it and keep bundled references beneath that directory. Update the root README with usage and installation instructions.
-2. Review the files for credentials and unintended commands. Commit the skill directory, README and documentation and push them to the public repository's default branch. Here that's `kush-js/basedef`, branch `main`.
-3. Confirm GitHub discovery with `npx skills add kush-js/basedef --list`. The listing should name `basedef`. This checks discovery without installing it.
-4. Share `npx skills add kush-js/basedef --skill basedef` with users. According to the [skills.sh FAQ](https://skills.sh/docs/faq), real installations reported through the CLI's anonymous telemetry drive automatic listing and ranking. A push or `--list` alone is **not** a leaderboard submission. There is no guaranteed indexing time or rank.
-5. Check later with `npx skills find basedef --owner kush-js` or search [skills.sh](https://skills.sh/). Update the skill by pushing reviewed changes to the same path; existing users can run the update command above.
+2. Review the files for credentials and unintended commands. Commit the skill directory, README and documentation and push them to the public repository's default branch. Here that's `basemntai/basedef`, branch `main`.
+3. Confirm GitHub discovery with `npx skills add basemntai/basedef --list`. The listing should name `basedef`. This checks discovery without installing it.
+4. Share `npx skills add basemntai/basedef --skill basedef` with users. According to the [skills.sh FAQ](https://skills.sh/docs/faq), real installations reported through the CLI's anonymous telemetry drive automatic listing and ranking. A push or `--list` alone is **not** a leaderboard submission. There is no guaranteed indexing time or rank.
+5. Check later with `npx skills find basedef --owner basemntai` or search [skills.sh](https://skills.sh/). Update the skill by pushing reviewed changes to the same path; existing users can run the update command above.
 
 The [Skills CLI documentation](https://skills.sh/docs/cli) describes telemetry and how users can opt out with `DISABLE_TELEMETRY=1`. A `skills.sh.json` file only [customizes a repository page](https://skills.sh/docs/customize); it isn't required for discovery.

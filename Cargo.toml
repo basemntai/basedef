@@ -1,10 +1,10 @@
 [package]
 name = "basedef"
-version = "0.16.1"
+version = "0.16.2"
 edition = "2024"
 description = "Deploy containerized services on Linux hosts with plain Docker"
 license = "MIT"
-repository = "https://github.com/kush-js/basedef"
+repository = "https://github.com/basemntai/basedef"
 
 [features]
 # Official desktop releases include offline Docker imports for both Linux architectures.

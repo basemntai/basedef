@@ -34,7 +34,7 @@ if [ -d "$destination" ]; then
     die "$destination is a directory; remove it or choose another BASEDEF_INSTALL_DIR"
 fi
 
-download_base=${BASEDEF_DOWNLOAD_BASE:-https://github.com/kush-js/basedef/releases}
+download_base=${BASEDEF_DOWNLOAD_BASE:-https://github.com/basemntai/basedef/releases}
 while [ "${download_base%/}" != "$download_base" ]; do
     download_base=${download_base%/}
 done

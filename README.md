@@ -13,7 +13,7 @@
   <a href="docs/quick-reference.md">CLI quick reference</a> ·
   <a href="https://basedef.sh/docs/commands/">CLI reference</a> ·
   <a href="docs/examples.md">Examples</a> ·
-  <a href="https://github.com/kush-js/basedef/releases/latest">Latest release</a>
+  <a href="https://github.com/basemntai/basedef/releases/latest">Latest release</a>
 </p>
 
 basedef deploys Docker services across Linux hosts and connects them by name on a private network. One YAML **Manifest** specifies where each Service runs and which routes to expose. An API on one machine can call `inference.wire:8000` on another without hardcoding IP addresses or publishing the inference port.
@@ -42,9 +42,9 @@ $env:Path = "$env:LOCALAPPDATA\basedef\bin;$env:Path"
 basedef --version
 ```
 
-The [shell](install.sh) and [PowerShell](install.ps1) installers fetch the latest stable [GitHub Release](https://github.com/kush-js/basedef/releases/latest), verify the archive's SHA-256 and check the binary's version. Neither needs administrator privileges nor starts a daemon. [Pin a version](docs/getting-started.md#install-basedef) or [build from source](docs/getting-started.md#build-the-cli).
+The [shell](install.sh) and [PowerShell](install.ps1) installers fetch the latest stable [GitHub Release](https://github.com/basemntai/basedef/releases/latest), verify the archive's SHA-256 and check the binary's version. Neither needs administrator privileges nor starts a daemon. [Pin a version](docs/getting-started.md#install-basedef) or [build from source](docs/getting-started.md#build-the-cli).
 
-The same release publishes a [multi-architecture agent](https://github.com/kush-js/basedef/pkgs/container/basedef) for Linux AMD64 and ARM64. Bootstrap pulls the tag matching your CLI, not `latest`. For a registry-free agent install, use `basedef host bootstrap --offline`. The macOS and Windows executables include both Linux architectures. No separate agent download, WSL or Linux CLI installation is required. For a routine binary-only update, [upgrade one Host at a time](docs/upgrading.md#upgrade-an-enrolled-host) with `basedef --host api host upgrade`.
+The same release publishes a [multi-architecture agent](https://github.com/basemntai/basedef/pkgs/container/basedef) for Linux AMD64 and ARM64. Bootstrap pulls the tag matching your CLI, not `latest`. For a registry-free agent install, use `basedef host bootstrap --offline`. The macOS and Windows executables include both Linux architectures. No separate agent download, WSL or Linux CLI installation is required. For a routine binary-only update, [upgrade one Host at a time](docs/upgrading.md#upgrade-an-enrolled-host) with `basedef --host api host upgrade`.
 
 **Update the CLI:** `basedef upgrade --check` previews the target. `basedef upgrade` [updates the local executable](docs/upgrading.md#update-the-local-cli), not your Hosts.
 
@@ -225,7 +225,7 @@ Use your own OTLP/HTTP endpoint and store the complete header value in `basedef/
 Install the [basedef skill](skills/basedef/SKILL.md) in the project where your coding agent will use it:
 
 ```sh
-npx skills add kush-js/basedef --skill basedef
+npx skills add basemntai/basedef --skill basedef
 ```
 
 Already installed? Run `npx skills update basedef` in the application project. The skill supplies instructions, not the binary or credentials. [Skill installation and validation](docs/agent-skill.md).

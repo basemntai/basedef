@@ -11,7 +11,7 @@ function guides() {
     visit(tree, 'link', (link) => {
       const [path, hash] = link.url.split('#');
       if (['../install.sh', '../install.ps1', '../setup-ssh-host.sh', '../setup-ssh-dev.sh'].includes(path)) link.url = path.slice(2);
-      else if (path.startsWith('../')) link.url = `https://github.com/kush-js/basedef/blob/main/${link.url.slice(3)}`;
+      else if (path.startsWith('../')) link.url = `https://github.com/basemntai/basedef/blob/main/${link.url.slice(3)}`;
       else if (/^[\w-]+\.md$/.test(path)) {
         const page = path === 'README.md' ? '' : `${path.slice(0, -3)}/`;
         link.url = `/docs/${page}${hash ? `#${hash}` : ''}`;

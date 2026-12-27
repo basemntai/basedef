@@ -19,7 +19,7 @@ use tokio::{process::Command, time::timeout};
 
 use crate::{report, terminal};
 
-const RELEASES: &str = "https://github.com/kush-js/basedef/releases";
+const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
 const MAX_BINARY: u64 = 512 * 1024 * 1024;
