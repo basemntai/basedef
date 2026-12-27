@@ -30,6 +30,8 @@ basedef --manifest basedef/basedef.prod.yml manifest check
 
 Success prints `<base>: valid Manifest` and exits zero. On failure the command reports an error and exits nonzero. Fix the reported problem and run the check again. Validate each [destination or standalone file](project-layout.md) you intend to ship; the CLI doesn't scan unrelated YAML files.
 
+`manifest check` also checks any `basedef/<base>.<host>.ssh.json` for the effective Base and its declared Hosts. It rejects unexpected fields and malformed [public SSH profiles](opkssh.md#developer-login). These files aren't included in Manifest output or uploaded by Apply. This is a format check, not a secret scanner or proof of the Host's identity.
+
 **You don't have to remember to run it first.** Commands that use a Manifest, including `deploy`, `setup` and `manifest apply`, validate the entire selected configuration before running hooks, building images or changing Hosts. Naming one Service or Host doesn't skip errors elsewhere. The agent validates the Manifest again on Apply. `init` creates the project without an existing Manifest.
 
 | Check | What it establishes |

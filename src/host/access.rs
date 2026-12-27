@@ -41,22 +41,43 @@ pub(crate) struct Login {
     identity: Option<PathBuf>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
 struct Policy {
     issuer: String,
     client_id: String,
     user: String,
 }
 
+// This is the complete on-disk and console format. Never serialize login
+// options, paths to identities or the developer's credentials into the repo.
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Profile {
-    #[serde(flatten)]
-    policy: Policy,
+    issuer: String,
+    client_id: String,
+    user: String,
     roost: String,
     host_key: String,
 }
 
 impl Profile {
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        serde_json::from_slice(bytes).map_err(|_| {
+            anyhow::anyhow!(
+                "expected a public SSH profile with only issuer, client_id, user, roost and host_key"
+            )
+        })
+    }
+
+    fn load(path: &Path) -> Result<Option<Self>> {
+        let Some(meta) = state::inspect(path)? else {
+            return Ok(None);
+        };
+        ensure!(meta.is_file(), "{} must be a regular file", path.display());
+        Self::parse(&fs::read(path)?)
+            .map(Some)
+            .with_context(|| format!("reading {}", path.display()))
+    }
+
     fn check_pins(&self) -> Result<()> {
         ensure!(
             self.roost.len() == 64 && self.roost.parse::<iroh::EndpointId>().is_ok(),
@@ -70,6 +91,23 @@ impl Profile {
         );
         Ok(())
     }
+}
+
+fn profile_path(base: &str, host: &str) -> PathBuf {
+    Path::new(PROJECT_DIR).join(format!("{base}.{host}.ssh.json"))
+}
+
+pub(crate) fn check_profiles(m: &Manifest) -> Result<()> {
+    state::inspect(Path::new(PROJECT_DIR))?;
+    for host in m.hosts.keys() {
+        let path = profile_path(&m.base, host);
+        if let Some(profile) = Profile::load(&path)? {
+            validate_policy(&profile.issuer, &profile.client_id, &profile.user)
+                .and_then(|()| profile.check_pins())
+                .with_context(|| format!("checking {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn selected(hosts: &[String]) -> Result<&str> {
@@ -114,6 +152,31 @@ fn valid_issuer(issuer: &str) -> bool {
         })
 }
 
+// SSH joins arguments into a remote shell command. Only interpolate these
+// restricted fields, never arbitrary URLs or credentials.
+fn validate_policy(issuer: &str, client_id: &str, user: &str) -> Result<()> {
+    let safe = |s: &str, punctuation: &[u8]| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || punctuation.contains(&c))
+    };
+    ensure!(
+        valid_issuer(issuer),
+        "--issuer must be an HTTPS issuer without credentials, query, fragment or trailing slash"
+    );
+    ensure!(
+        safe(client_id, b"._-") && !client_id.starts_with('-'),
+        "invalid --client-id"
+    );
+    ensure!(
+        user.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+            && safe(user, b"_-")
+            && !user.bytes().any(|c| c.is_ascii_uppercase()),
+        "invalid --ssh-user"
+    );
+    Ok(())
+}
+
 fn prompt(question: &str) -> Result<String> {
     eprint!("{question}: ");
     io::stderr().flush()?;
@@ -138,31 +201,10 @@ impl Options {
                 }),
                 _ => bail!("first SSH setup requires {flag}"),
             };
-        let p = saved.map(|p| &p.policy);
-        let issuer = field(&self.issuer, p.map(|p| &p.issuer), "--issuer")?;
-        let user = field(&self.ssh_user, p.map(|p| &p.user), "--ssh-user")?;
-        let client_id = field(&self.client_id, p.map(|p| &p.client_id), "--client-id")?;
-        // SSH joins arguments into a remote shell command. Only interpolate
-        // these restricted fields, never arbitrary URLs or credentials.
-        let safe = |s: &str, punctuation: &[u8]| {
-            !s.is_empty()
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || punctuation.contains(&c))
-        };
-        ensure!(
-            valid_issuer(&issuer),
-            "--issuer must be an HTTPS issuer without credentials, query, fragment or trailing slash"
-        );
-        ensure!(
-            safe(&client_id, b"._-") && !client_id.starts_with('-'),
-            "invalid --client-id"
-        );
-        ensure!(
-            user.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-                && safe(&user, b"_-")
-                && !user.bytes().any(|c| c.is_ascii_uppercase()),
-            "invalid --ssh-user"
-        );
+        let issuer = field(&self.issuer, saved.map(|p| &p.issuer), "--issuer")?;
+        let user = field(&self.ssh_user, saved.map(|p| &p.user), "--ssh-user")?;
+        let client_id = field(&self.client_id, saved.map(|p| &p.client_id), "--client-id")?;
+        validate_policy(&issuer, &client_id, &user)?;
         Ok(Policy {
             issuer,
             client_id,
@@ -263,10 +305,11 @@ fn install_host(uri: &str, policy: &Policy, path: &Path) -> Result<Profile> {
         result.status
     );
     sent.context("sending the Host SSH installer")?;
-    let profile: Profile = serde_json::from_slice(&result.stdout)
-        .context("expected only the public SSH profile from the Host")?;
+    let profile = Profile::parse(&result.stdout)?;
     ensure!(
-        profile.policy == *policy,
+        profile.issuer == policy.issuer
+            && profile.client_id == policy.client_id
+            && profile.user == policy.user,
         "Host returned a different SSH access policy"
     );
     Ok(profile)
@@ -345,17 +388,11 @@ impl Login {
             address != Some("local"),
             "SSH access requires a remote Host, not address: local"
         );
-        let dir = Path::new(PROJECT_DIR);
-        let path = dir.join(format!("{}.{name}.ssh.json", m.base));
-        state::inspect(dir)?;
-        let exists = state::inspect(&path)?;
-        let profile = if let Some(meta) = &exists {
-            ensure!(meta.is_file(), "{} must be a regular file", path.display());
-            Some(
-                serde_json::from_slice(&fs::read(&path)?)
-                    .with_context(|| format!("reading {}", path.display()))?,
-            )
-        } else if address.is_none() {
+        let path = profile_path(&m.base, name);
+        state::inspect(Path::new(PROJECT_DIR))?;
+        let mut profile = Profile::load(&path)?;
+        let new_profile = profile.is_none();
+        if new_profile && address.is_none() {
             ensure!(
                 interactive(),
                 "save the trusted public profile from the VPS console (/root/basedef-ssh.json) as {} or set an initial SSH address",
@@ -364,13 +401,11 @@ impl Login {
             let json = prompt(
                 "Paste the public JSON from /root/basedef-ssh.json via the trusted provider console",
             )?;
-            Some(
-                serde_json::from_str(json.trim_start_matches("basedef SSH public profile: "))
-                    .context("invalid SSH profile")?,
-            )
-        } else {
-            None
-        };
+            profile = Some(Profile::parse(
+                json.trim_start_matches("basedef SSH public profile: ")
+                    .as_bytes(),
+            )?);
+        }
         let policy = self.options.policy(profile.as_ref())?;
         let alias = format!("bd-{}-{name}", m.base);
         let login = profile.is_some();
@@ -401,7 +436,7 @@ impl Login {
             installed.check_pins()?;
             installed
         };
-        if exists.is_none() {
+        if new_profile {
             state::save(&path, &serde_json::to_vec_pretty(&profile)?)?;
         }
         self.developer(&policy, Some((&alias, &profile)), login)?;
@@ -414,6 +449,17 @@ impl Login {
                 "[{name}] verified SSH access as {} via {alias}",
                 policy.user
             ));
+            if new_profile {
+                output::progress(format_args!(
+                    "[{name}] review and commit {} to share the public SSH profile",
+                    path.display()
+                ));
+            }
+            if address != Some(alias.as_str()) {
+                output::progress(format_args!(
+                    "[{name}] to use this route for Deploys, set hosts.{name}.address to {alias}"
+                ));
+            }
         }
         // Only override this operation, never the Manifest sent to Hosts.
         m.hosts.get_mut(name).unwrap().address = Some(alias);

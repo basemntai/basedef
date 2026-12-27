@@ -101,5 +101,6 @@ The first validates `shop-dev`. The second validates `shop-prod`, inheriting bot
 ## Paths shared by both workflows
 
 - Public enrollment pins follow the effective Base: `basedef/shop-dev.pins.yml` or `basedef/shop-prod.pins.yml`. Review and commit them with the YAML.
+- For opkssh, commit the reviewed [public SSH profile](opkssh.md#developer-login) for each Host, such as `basedef/shop-prod.web.ssh.json`. Each developer authenticates separately. Keep `*.cloud-init.sh` and credentials private.
 - Both environments share [hooks](hooks.md) in `basedef/hooks/`. For example, `basedef/hooks/pre-deploy` can check `BASEDEF_BASE` to distinguish environments.
 - Neither selector changes directories. Git, `.gitignore` and `.dockerignore` stay at the repository root. For [builds](builders.md), the default context `.` is the repository, not `basedef/`. Relative context and Dockerfile paths start at the working directory.

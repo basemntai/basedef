@@ -8,8 +8,8 @@ Editing `basedef/basedef.yml` doesn't change a running application. Three differ
 | --- | --- | --- |
 | `basedef upgrade` | Local version and release metadata | Only the running CLI's executable. `--check` changes nothing. |
 | `basedef init` | Existing project paths | Local starter files only |
-| `basedef manifest check` | Local YAML, optional destination, public pins | Nothing on a Host |
-| `basedef manifest` | Same local inputs | Normalized configuration on stdout |
+| `basedef manifest check` | Local YAML, optional destination, public pins and any public SSH profiles for that Base's Hosts | Nothing on a Host |
+| `basedef manifest` | Local YAML, optional destination and public pins | Normalized configuration on stdout |
 | `basedef host bootstrap` | Inventory, Docker access and selected environment names | Agent and Switchboard resources and public Host pins |
 | `basedef host upgrade` | Docker access, public pins and CLI version | Running agent image only for a split installation; preserves enrolled environment and state |
 | `basedef manifest apply` | Reviewed configuration and effective dotenv keys | Selected agents' runtime configuration and infrastructure |
@@ -38,11 +38,11 @@ basedef/
 .dockerignore
 ```
 
-On Windows, hook sample names end in `.ps1.sample` instead. The secrets template is created with owner-only access. Hook samples are inactive. `init` adds ignore rules for `.env`, `.env.*`, `basedef/secrets*`, `basedef/logs/`, `basedef/*.ssh.json`, `basedef/*.cloud-init.sh`, `*.token` and `*.key` without deleting existing rules. It won't remove a previously committed secret from Git or protect a different Docker build context. Inspect nested contexts and any custom `secrets.env_file` separately.
+On Windows, hook sample names end in `.ps1.sample` instead. The secrets template is created with owner-only access. Hook samples are inactive. `init` appends missing exclusions to both ignore files for `basedef/secrets*`, `basedef/logs/`, `basedef/*.cloud-init.sh` and credentials (`.env`, `.env.*`, `.ssh/`, `*.token`, `*.key`) at any depth. Docker uses `**/` for recursive matches and also excludes `.git` and `basedef/*.ssh.json`. Ignore rules don't remove previously committed secrets or protect a different Docker build context. Inspect nested contexts and any custom `secrets.env_file` separately.
 
 To put the Manifest under `config/`, start instead with `basedef -c config/app.yml init`. Missing parents are created. Hooks, secrets and public pins stay under `basedef/`. Run commands from the project root. Keep using `-c config/app.yml` for later commands. An existing Manifest is never replaced; a `File exists` error is a reason to inspect it, not to delete it.
 
-Commit the reviewed YAML, non-secret hooks, ignore rules and public enrollment pins. Do not commit [Deploy logs](telemetry.md), `basedef/secrets*`, agent state, SSH credentials or Deploy keys. See [activating a hook](hooks.md) and [configuration overlays](destinations.md).
+Commit the reviewed YAML, non-secret hooks, ignore rules, public enrollment pins and optional [public SSH profiles](opkssh.md#developer-login). Do not commit [Deploy logs](telemetry.md), `basedef/secrets*`, agent state, SSH credentials or Deploy keys. See [activating a hook](hooks.md) and [configuration overlays](destinations.md).
 
 ## Inspect without making a connection
 

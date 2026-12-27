@@ -24,16 +24,22 @@ const SECRETS: &str = "\
 # API_KEY=replace-with-a-real-api-key
 ";
 const HOOKS: [&str; 3] = ["pre-build", "pre-deploy", "post-deploy"];
-// Public Manifests, hooks and <base>.pins.yml files belong in version control.
-const IGNORED: [&str; 8] = [
-    ".env",
-    ".env.*",
+// Manifests, hooks, Host pins and public SSH profiles are project files.
+const PROJECT_PRIVATE: [&str; 3] = [
     "basedef/secrets*",
     "basedef/logs/",
-    "basedef/*.ssh.json",
     "basedef/*.cloud-init.sh",
-    "*.token",
-    "*.key",
+];
+const GIT_IGNORE: &[&str] = &[".env", ".env.*", ".ssh/", "*.token", "*.key"];
+// Docker, unlike Git, needs **/ to exclude credentials below the context root.
+const DOCKER_IGNORE: &[&str] = &[
+    "**/.env",
+    "**/.env.*",
+    "**/.ssh",
+    "**/*.token",
+    "**/*.key",
+    "**/.git",
+    "basedef/*.ssh.json",
 ];
 
 pub(crate) fn init(manifest: &Path, starter: &str) -> Result<()> {
@@ -119,8 +125,14 @@ fn add_exclusions(path: &str) -> Result<()> {
         Err(err) if err.kind() == ErrorKind::NotFound => String::new(),
         Err(err) => return Err(err.into()),
     };
-    let mut missing = IGNORED
+    let patterns = if path == Path::new(".dockerignore") {
+        DOCKER_IGNORE
+    } else {
+        GIT_IGNORE
+    };
+    let mut missing = PROJECT_PRIVATE
         .into_iter()
+        .chain(patterns.iter().copied())
         .filter(|pattern| !existing.lines().any(|line| line.trim() == *pattern))
         .peekable();
     if missing.peek().is_none() {

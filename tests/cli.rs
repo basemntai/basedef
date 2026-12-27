@@ -201,22 +201,37 @@ fn init_scaffolds_private_secrets_inactive_hooks_and_ignore_entries() {
 
     for name in [".gitignore", ".dockerignore"] {
         let text = fs::read_to_string(root.join(name)).unwrap();
+        let credentials: &[&str] = if name == ".gitignore" {
+            &[".env", ".env.*", ".ssh/", "*.token", "*.key"]
+        } else {
+            &[
+                "**/.env",
+                "**/.env.*",
+                "**/.ssh",
+                "**/*.token",
+                "**/*.key",
+                "**/.git",
+            ]
+        };
         for pattern in [
-            ".env",
-            ".env.*",
             "basedef/secrets*",
             "basedef/logs/",
-            "basedef/*.ssh.json",
             "basedef/*.cloud-init.sh",
-            "*.token",
-            "*.key",
-        ] {
+        ]
+        .into_iter()
+        .chain(credentials.iter().copied())
+        {
             assert_eq!(
                 text.lines().filter(|line| line.trim() == pattern).count(),
                 1,
                 "{name}: {text}"
             );
         }
+        assert_eq!(
+            text.lines().any(|line| line == "basedef/*.ssh.json"),
+            name == ".dockerignore",
+            "{name}: {text}"
+        );
         // The Manifest, hooks and public pins must remain committable.
         assert!(!text.contains(".pins"));
         assert!(!text.lines().any(|line| {
@@ -265,14 +280,21 @@ fn init_preserves_existing_local_assets_and_appends_only_missing_ignores() {
         fs::read_to_string(root.join("basedef/hooks/pre-deploy")).unwrap(),
         "#!/bin/sh\nexit 0\n"
     );
+    let git = fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(git.starts_with("/target/\n.env\n"));
+    assert_eq!(git.lines().filter(|line| *line == ".env").count(), 1);
+    assert!(git.lines().any(|line| line == "basedef/secrets*"));
+    assert!(!git.contains("*.ssh.json"));
+    let docker = fs::read_to_string(root.join(".dockerignore")).unwrap();
+    assert!(docker.starts_with("# build context\nbasedef/secrets*\n"));
     assert_eq!(
-        fs::read_to_string(root.join(".gitignore")).unwrap(),
-        "/target/\n.env\n.env.*\nbasedef/secrets*\nbasedef/logs/\nbasedef/*.ssh.json\nbasedef/*.cloud-init.sh\n*.token\n*.key\n"
+        docker
+            .lines()
+            .filter(|line| *line == "basedef/secrets*")
+            .count(),
+        1
     );
-    assert_eq!(
-        fs::read_to_string(root.join(".dockerignore")).unwrap(),
-        "# build context\nbasedef/secrets*\n.env\n.env.*\nbasedef/logs/\nbasedef/*.ssh.json\nbasedef/*.cloud-init.sh\n*.token\n*.key\n"
-    );
+    assert!(docker.lines().any(|line| line == "basedef/*.ssh.json"));
 
     // The other samples are filled in without touching the custom one.
     assert!(root.join("basedef/hooks/post-deploy.sample").is_file());

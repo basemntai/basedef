@@ -146,7 +146,7 @@ basedef manifest check
 basedef --host dev host setup --yes
 ```
 
-Review and commit the public pins in `basedef/<base>.pins.yml`. Only publish the pins, not SSH credentials, Deploy keys or secrets. Operators use the Host's SSH `address` and existing Docker access, or the current Docker context for `address: local`. Docker Engine and containerd run on the Host; the basedef agent stays in Docker.
+Commit the reviewed Manifest, public `basedef/<base>.pins.yml` and, for opkssh, `basedef/<base>.<host>.ssh.json`. [On a new laptop](docs/access-policy.md#set-up-a-new-laptop), clone the project and use your own SSH account with Docker access. If you use opkssh, run `basedef --host dev host access` to sign in through the configured provider. No new Host enrollment is needed. Never commit SSH credentials, Deploy keys or application secrets.
 
 **Optional [private SSH bootstrap](docs/opkssh.md):** `basedef --host dev host access` installs opkssh and Pigeons through a trusted existing SSH connection. For a new Linux VPS, `basedef --host dev host cloud-init` writes first-boot user data instead. Both use your own restricted OIDC provider and native OpenSSH. These opt-in Host services run independently of Docker. Add `--opkssh` to `host setup` or `host bootstrap` to enroll through the verified route.
 

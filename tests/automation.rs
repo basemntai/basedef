@@ -702,6 +702,51 @@ fn enrollment_rejects_unsafe_access_before_installing_anything() {
     assert!(!root.join("basedef/lab.edge.ssh.json").exists());
 }
 
+#[test]
+fn a_shared_ssh_profile_is_public_only_and_does_not_override_native_ssh() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let dir = project("base: prod\nhosts: {api: {address: deploy@api-vpn}}\n");
+    let root = dir.path();
+    let path = root.join("basedef/prod.api.ssh.json");
+    let mut public_key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+    public_key.extend([7; 32]);
+    let profile = json!({
+        "issuer": "https://auth.example.org", "client_id": "opkssh", "user": "ubuntu",
+        "roost": "fcebbbc343846bd1cc4d524319a219b13054ac6862265afc2aed66c13458d2c8",
+        "host_key": STANDARD.encode(public_key)
+    });
+    fs::write(&path, profile.to_string()).unwrap();
+    let check = ["--json", "manifest", "check"];
+    let access = ["--json", "--host", "api", "host", "access"];
+    machine(root, &check, 0);
+    let result = machine(root, &["--json", "manifest"], 0);
+    assert_eq!(
+        result["results"][0]["manifest"]["hosts"]["api"]["address"],
+        "deploy@api-vpn"
+    );
+    assert!(!result.to_string().contains("auth.example.org"));
+    // No --issuer, --ssh-user or console handoff required after cloning.
+    let login = machine(root, &access, 1);
+    assert!(login["error"].as_str().unwrap().contains("--yes"));
+    assert!(!root.join(".ssh").exists());
+
+    for (field, value) in [
+        ("client_secret", "must-not-appear"),
+        ("issuer", "https://user:must-not-appear@auth.example.org"),
+        ("host_key", "must-not-appear"),
+        ("roost", "must-not-appear"),
+    ] {
+        let mut invalid = profile.clone();
+        invalid[field] = json!(value);
+        fs::write(&path, invalid.to_string()).unwrap();
+        for args in [&check[..], &access[..]] {
+            let result = machine(root, args, 1);
+            assert!(!result.to_string().contains("must-not-appear"));
+            assert!(!result["error"].as_str().unwrap().contains("--yes"));
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn first_boot_requires_trusted_pins_and_rejects_conflicting_issuers() {

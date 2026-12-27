@@ -111,6 +111,7 @@ docker inspect -f '{{.Name}} {{.Config.Cmd}} {{.HostConfig.RestartPolicy.Name}}'
 | --- | --- |
 | `basedef/basedef.yml`, destination overlays | Application repository. These are desired state, not the live Release history. |
 | `basedef/<base>.pins.yml` | Public Host control and Wire keys. Review identity changes like SSH host-key changes. |
+| `basedef/<base>.<host>.ssh.json` | Optional public [opkssh and Pigeons profile](opkssh.md#developer-login) in Git. The developer's private keys and login credentials stay on the laptop. |
 | `bd-<base>-state` | Private volume shared by the agent and Switchboard at `/state`. Includes enrolled relay settings, private Host keys, trusted Deploy public keys, approved Manifest, optional plaintext dotenv snapshot, Release journals, locks, audit, agent ACME state and optional Deadbolt unlock key. |
 | Service and accessory containers | Labeled by Base, Host, component, workload, Callsign and Release. Stopped retained containers keep image IDs available for rollback. |
 | Application volumes and binds | Defined by the operator. The same name on two Hosts is **not** replicated storage. |

@@ -212,7 +212,7 @@ impl Command {
 }
 #[derive(Subcommand)]
 enum ManifestAction {
-    /// Validate the merged Manifest locally.
+    /// Validate the merged Manifest, public pins and SSH profiles locally.
     Check,
     /// Install configuration and reconcile infrastructure on selected Hosts.
     Apply,
@@ -253,7 +253,7 @@ enum Secrets {
 }
 #[derive(Subcommand)]
 enum HostCmd {
-    /// Install or renew opkssh + Pigeons for one Host, without touching Docker.
+    /// Set up opkssh + Pigeons, or sign in locally using a shared public SSH profile.
     Access(host::access::Login),
     /// Write a self-contained Linux cloud-init script for a new VPS. No SSH needed.
     CloudInit(host::access::Options),
@@ -864,6 +864,7 @@ async fn dispatch(cli: Cli, mut m: Manifest) -> Result<()> {
         Command::Manifest {
             action: Some(ManifestAction::Check),
         } => {
+            host::access::check_profiles(&m)?;
             if report::machine() {
                 report::emit(serde_json::json!({"event":"check","base":m.base,"valid":true}));
             } else if terminal::enabled() {

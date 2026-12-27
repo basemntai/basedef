@@ -56,7 +56,7 @@ Operators normally use Docker over SSH or the context for `address: local`. `BAS
 | --- | --- |
 | `basedef init` | Create the Manifest and parents, `basedef/secrets` (0600), inactive hook samples and Git/Docker ignore rules. Preserve existing files; fail if the Manifest exists. See [project layout](getting-started.md#initialize-a-project). |
 | `basedef manifest` | Print the normalized, merged local Manifest including public pins. Does not fetch a live Host's copy. |
-| `basedef manifest check` | [Lint the selected Manifest](manifest.md#validate-before-deploying) locally. Exits nonzero on error. Commands using a Manifest also validate automatically. No Host, vault or registry access. |
+| `basedef manifest check` | [Lint the selected Manifest](manifest.md#validate-before-deploying), public pins and any matching public SSH profiles locally. Exits nonzero on error. No Host, vault or registry access. |
 | `basedef manifest apply` | Send the entire approved Manifest and Host-specific dotenv values to selected enrolled agents. Reconcile Wire, adapters and applicable ingress (including optional `ingress.alderson` sidecar and mount). Sets desired config on the selected Hosts only. Does not create new application Releases. |
 | `basedef setup [service]` | Over Docker, bootstrap selected Hosts, apply, boot missing accessories only and deploy the selected Service or all Services. Accepts Deploy flags, repeated `--env NAME` and `--offline` for the agent. Not an ordinary redeploy. |
 
@@ -198,7 +198,7 @@ Use `host access` for access alone, or pass `--opkssh` to `host setup` or `host 
 | `--identity PATH` | Existing opkssh private key path with matching `-cert.pub` instead of a browser login. Not for `host cloud-init`. |
 | `--yes` | Approve the requested changes. The private SSH path prompts on an interactive terminal if omitted. Required in unattended mode. |
 
-For subsequent access, `basedef/<base>.<host>.ssh.json` supplies the policy and server pins. An issuer, client or user override must match. `--non-interactive`, `--json` and `--jsonl` never initiate a browser login. They require a current credential for connection, not for cloud-init generation.
+Commit the verified public `basedef/<base>.<host>.ssh.json` with the Manifest and pins. With that profile, [`host access`](opkssh.md#developer-login) only configures the developer's laptop. An issuer, client or user override must match. `--non-interactive`, `--json` and `--jsonl` never initiate a browser login. They require a current credential for connection, not for cloud-init generation.
 
 For an accessory `redis` with `callsign: cache`, `port: 6379`, `hosts: [db]` and `wires: [default, asia]`:
 

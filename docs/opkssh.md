@@ -110,14 +110,19 @@ The service keys are generated on the VPS, never embedded in user data. Don't cl
 
 ## Developer login
 
-Use a verified copy of `basedef/<base>.<host>.ssh.json` and a matching Manifest. The profile contains the issuer, client ID, Linux user, Pigeons endpoint and public SSH host key. It contains no login credentials, but anyone with the endpoint ID can attempt authentication. Keep it in a trusted internal channel. Existing projects should ignore `basedef/*.ssh.json` and `basedef/*.cloud-init.sh` in both Git and Docker contexts; new `init` projects include those rules.
+**Once per Host:** after verifying the connection, set the Host's `address` to the generated alias (`bd-lab-api` in this example). Commit the reviewed Manifest, public `basedef/lab.pins.yml` from enrollment and `basedef/lab.api.ssh.json` to the application repository. If `.gitignore` excludes `basedef/*.ssh.json`, remove just that rule. Keep it in `.dockerignore`. Keep cloud-init scripts, `basedef/secrets*`, private keys, login certificates and Deploy keys out of both.
+
+The JSON contains only `issuer`, `client_id`, `user`, `roost` (the Pigeons endpoint ID) and `host_key` (the public SSH key). Anyone with the endpoint ID can attempt a login, but the file grants no access. Review changes to the issuer, account and pins through a trusted channel before signing in. `basedef manifest check` validates the profile format, not its authenticity.
+
+**On a new Mac or Linux laptop:** clone the trusted repository and run the following from its root. Repeat `host access` for each Host you need. Sign in with your own identity when prompted.
 
 ```sh
+basedef manifest check
 basedef --host api host access
 ssh bd-lab-api 'id -un'
 ```
 
-The first command installs or refreshes the local login. With a profile it never runs the Host installer. The second uses stock OpenSSH and should print `debian` for the example. The alias is `bd-<base>-<host>`. Repeat `host access` after the 12-hour credential window. Test a second authorized developer with their own login, then a nonmember. Only disable the old route after a successful connection from outside the tailnet **and** a reboot test. Keep provider console access for recovery.
+With the profile present, `host access` configures this laptop only. It doesn't run the Host installer or prompt for a console handoff. The example SSH check should print `debian`. With Docker access on the enrolled Host, run `basedef --host api status`. Repeat `host access` after the 12-hour credential window. Test a second authorized developer and a nonmember. Keep provider console access for recovery.
 
 On the developer machine, tools, provider configurations, temporary SSH keys and pinned profiles live under `~/.ssh/basedef/`. A scoped `Include` in `~/.ssh/config` routes only the selected alias. Existing identities and provider configurations aren't replaced. SSH forwarding of your local agent and password login are disabled for this alias. Normal SSH commands don't automatically refresh expired credentials.
 

@@ -51,6 +51,8 @@ CMD ["node", "api/server.mjs"]
 
 `target` selects the named stage. Each `args` entry becomes a literal `--build-arg KEY=value`; it doesn't read Service environment or resolve secret references. Never put credentials there. Review the [build context](https://docs.docker.com/build/concepts/context/) before sending it to a builder. Exclude `basedef/secrets*`, private keys, env files and unrelated source. A Dockerfile-specific `api/Dockerfile.dockerignore` takes precedence over the context's `.dockerignore` if present.
 
+Git and Docker interpret patterns differently. In `.dockerignore`, use `**/*.key`, `**/*.token`, `**/.env`, `**/.env.*` and `**/.ssh` to cover credentials in subdirectories too. Keep `**/.git` and `basedef/*.ssh.json` out of the build even when [sharing public SSH profiles](opkssh.md#developer-login) with the team.
+
 ## Use a remote builder and registry cache
 
 If you already have a suitable [Buildx builder](https://docs.docker.com/build/builders/), use its name. Otherwise, this example creates one on a dedicated Docker Engine over SSH. Verify the SSH host key and use a trusted machine: Docker access is root-equivalent, and bootstrapping starts a BuildKit container there.

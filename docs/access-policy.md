@@ -6,20 +6,21 @@ Operators use their existing SSH and Docker access, or the Docker context select
 
 ## Set up a new laptop
 
-1. Install the matching CLI, Docker client and, for a remote Engine, OpenSSH. Get the reviewed Manifest, destination overlay and public `basedef/<base>.pins.yml`. Obtain SSH credentials through your normal process, not by copying another operator's keys.
-2. Check `hosts.<name>.address`. Use an SSH alias, `user@host` or `ssh://user@host:port` for a remote Engine. Verify the SSH host key out of band. An existing Tailscale SSH route or an [opkssh and Pigeons alias](opkssh.md) can work without exposing public TCP 22.
-3. Verify the intended account and Docker Engine. For a Host named `api` at SSH alias `api-ssh`:
+1. Install basedef, the Docker CLI and OpenSSH. Clone the reviewed application repository. It should include the Manifest, any destination overlays and `basedef/<base>.pins.yml`. Run `basedef manifest check` from the project root. You don't need the original laptop, its private keys or an application secrets file to check Status.
+2. Check `hosts.<name>.address`. A shared SSH alias lets teammates reach the same Host in different ways without editing the Manifest. For example, for Base `prod`, Host `api`, set `address: bd-prod-api` and choose **one** path on each laptop:
+   - **opkssh + Pigeons:** verify the committed `basedef/prod.api.ssh.json` against the trusted issuer and Host. Run [`basedef --host api host access`](opkssh.md#developer-login) and sign in with your own identity. Do not run setup again.
+   - **Plain SSH, Tailscale SSH or SSH over WireGuard:** use your normal SSH credentials. Connect your VPN if needed. If the project uses an alias, [configure it in your own OpenSSH config](hosts.md#configure-ssh-on-the-operator) with the correct destination and user. A direct `user@host` address works too. Skip `host access`.
+3. Verify the SSH host key independently, then check the account, Docker permissions and enrolled Host. For the shared alias above:
 
    ```sh
-   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes api-ssh 'id -un'
-   docker --host ssh://api-ssh version
-   basedef manifest check
+   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes bd-prod-api 'id -un'
+   docker --host ssh://bd-prod-api version
    basedef --host api status
    ```
 
    For `address: local`, use `docker context show` and `docker version` instead of the SSH checks. The current Docker context or `DOCKER_HOST` can still point at a remote Engine.
 
-For operator commands leave `control.transport` unset unless you intentionally select a Docker path. Unset `BASEDEF_DEPLOY_KEY` in that shell. If the project explicitly selects `control.transport: iroh`, remove it to use SSH for ordinary agent commands. Bootstrap and Deploy-key management still use Docker by address. A new laptop does **not** need `host bootstrap --replace`, a change to Host keys or new application credentials.
+For operator commands leave `control.transport` and `BASEDEF_DEPLOY_KEY` unset to use SSH. A profile doesn't override the Manifest address. Repository or VPN access alone grants no SSH or Docker rights. The login account needs Docker access, which is root-equivalent. A normal Deploy also needs the secrets referenced by Apply and any build or registry credentials. For a prebuilt image with already approved settings, use [an image-only Deploy](deployments.md#automatic-manifest-apply).
 
 ## Recover a lost SSH path
 

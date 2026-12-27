@@ -115,7 +115,7 @@ Run `basedef init` from your application repository. It never replaces an existi
 | `basedef/basedef.yml` | Edit the example Base, SSH address, Artifact, port and readiness path. Keep your application's own Dockerfile. |
 | `basedef/secrets` | Optional commented dotenv template, created with mode `0600`. Existing secrets are preserved. |
 | `basedef/hooks/*.sample` | Examples for `pre-build`, `pre-deploy` and `post-deploy`. Review before removing the `.sample` suffix to activate a [hook](deployments.md#hooks). |
-| `.gitignore`, `.dockerignore` | Append missing exclusions for `.env`, `.env.*`, `basedef/secrets*`, `basedef/logs/`, `*.key` and `*.token`. Public Host pins remain trackable. Review any custom secret files, nested build contexts and already tracked files separately. |
+| `.gitignore`, `.dockerignore` | Exclude dotenv files, `.ssh/`, `*.key`, `*.token`, `basedef/secrets*`, `basedef/logs/` and `basedef/*.cloud-init.sh`. Public Host pins and [public SSH profiles](opkssh.md#developer-login) can go in Git. Docker also excludes `.git` and `basedef/*.ssh.json`. Review custom secret files, nested build contexts and already tracked files separately. |
 
 ## Prepare a remote Host
 
