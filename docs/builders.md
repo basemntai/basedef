@@ -95,6 +95,6 @@ After approval, use the same repository and tag in a separate job with Deploy ac
 basedef --host api deploy api -P --version v42
 ```
 
-`-P` skips the build and push but still pulls. `build pull api --version v42` can prefetch without activation; `build deliver` combines build, push and prefetch. Only use `--local-image` as an administrator when that exact reference is already on every target Engine. Loading it on a laptop isn't enough.
+`-P` skips the build and push but still pulls. `build pull api --version v42` can prefetch without activation; `build deliver` combines build, push and prefetch. Only use `--local-image` when deploying that exact reference is authorized and it is already on every target Engine. Loading it on a laptop isn't enough.
 
-For a digest pin, append `@` and the complete registry digest to the repository in `services.api.artifact`. For mixed architectures choose the image **index** digest, not one platform's entry. Have an administrator review and apply the pin on the Hosts, then use `basedef deploy api -P` without a tag override. A pinned digest can't be rebuilt or changed by a Deploy. Verify the resulting [Release and Status](rollout.md) with read access.
+For a digest pin, append `@` and the complete registry digest to the repository in `services.api.artifact`. For mixed architectures choose the image **index** digest, not one platform's entry. Have an authorized operator review and apply the pin on the Hosts, then use `basedef deploy api -P --skip-apply` without a tag override. A pinned digest can't be rebuilt or changed by a Deploy. Verify the resulting [Release and Status](rollout.md) using existing authorized access.

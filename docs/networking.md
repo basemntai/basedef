@@ -16,7 +16,7 @@ basedef accessory exec redis redis-cli ping
 
 The first two commands compute `cache.wire:6379` and `cache.db.wire:6379` from the local Manifest. `switchboard routes` shows the selected agent's installed directory, local ready targets and remote peer assignments. A peer entry isn't a reachability check. The last command tests Redis locally, not the hop from the API. Follow the [three-Host lab](multi-host.md) to test both an allowed and a denied connection from real callers.
 
-To use these same names from local tools, [join from your laptop](wire-join.md) with `basedef wire join` or `basedef wire join --persist`. Laptop joins always use iroh, even if Hosts use WireGuard or Tailscale. Join those VPNs separately with their native clients; that alone doesn't configure `.wire` names or publish a container port. Joining a Wire is independent of SSH, deploying and application credentials.
+To use these same names from local tools, [join from your laptop](wire-join.md) with `basedef wire join` or `basedef wire join --persist`. Both modes use existing Docker access or a Deploy key on a selected, pinned gateway to get a 12-hour Wire credential, then carry traffic over iroh even when Hosts use WireGuard or Tailscale. The Wire credential covers registered TCP Callsigns, including imports on that Wire, not arbitrary destinations or Host administration. It doesn't replace application authentication. A native VPN client alone doesn't configure `.wire` names or publish a container port.
 
 ## Addressing and traffic
 
@@ -102,9 +102,9 @@ One `bd-<base>-switchboard` per Host owns Wire DNS, TCP listeners, peer connecti
 
 Docker's embedded resolver (`127.0.0.11` inside the workload) uses `.2` as its DNS server. `dns.wire` and `switchboard.wire` point to Switchboard's **UDP/TCP port 53**, not an administrative RPC endpoint. Switchboard answers `.wire` locally, including misses; it never forwards those questions to public DNS. Other names use Docker's normal DNS path. No public DNS records or Host resolver changes are needed. Test from a managed caller or a [joined laptop](wire-join.md). A normal Host shell does not inherit container DNS.
 
-With a separate Switchboard, [host upgrade](upgrading.md#upgrade-an-enrolled-host) swaps only the agent. Existing TCP sessions, new lookups and new calls keep working. The one-time migration from a combined agent and an explicit `host bootstrap --replace` both interrupt private traffic. Plan a maintenance window for either.
+With a separate Switchboard, [host upgrade](upgrading.md#upgrade-an-enrolled-host) swaps only the agent. Existing TCP sessions, new lookups and new calls keep working. Schedule a maintenance window for `host bootstrap --replace`: it replaces Switchboard too, interrupting private traffic.
 
-Membership controls Wire DNS and TCP routes. It is **not** layer-2 isolation or a firewall for direct Docker addresses. Don't treat workloads sharing an Engine as mutually untrusted tenants. Wire is not a general IP VPN, arbitrary UDP forwarding or SSH. Application traffic is independent of [control transport](control-and-ci.md#control-paths) and [public ingress](ingress.md).
+Membership controls Wire DNS and TCP routes. It is **not** layer-2 isolation or a firewall for direct Docker addresses. Don't treat workloads sharing an Engine as mutually untrusted tenants. Wire is not a general IP VPN, arbitrary UDP forwarding or SSH. Application traffic is independent of [operator and CI control](control-and-ci.md) and [public ingress](ingress.md).
 
 ## Enroll first
 
@@ -112,7 +112,7 @@ Membership controls Wire DNS and TCP routes. It is **not** layer-2 isolation or 
 
 To add a Host, define it, bootstrap it with `--host`, verify the new public identities, distribute the updated pins, and apply to **all** affected Hosts. Check both ends of new routes. Never copy a private Host identity to another machine. See [placement changes](operations.md#move-or-retire-a-workload).
 
-`manifest apply` installs Wire configuration. An operator `deploy` applies it automatically on the selected Hosts. `--skip-apply` and Deploy-only token or OIDC jobs keep the installed Wire configuration. Only the [migration from v0.1.0](upgrading.md#from-v010-to-v02x) requires recreating workloads to add the Wire bridge and DNS settings.
+`manifest apply` installs Wire configuration. `deploy` applies it automatically on the selected Hosts unless you pass `--skip-apply`, regardless of control path.
 
 ## Connect two Bases
 
@@ -123,7 +123,7 @@ A named Wire is private to its Base until both operators explicitly connect thei
 Here `shop` on `api` calls Redis in `storage` on `db1`. In the reverse direction `db1` can reach the `shop` API. Both join `africa` only. This example uses a disposable nginx server and Redis instance; add application credentials, storage and backups before using real data.
 
 1. Prepare one project directory per Base. Use the Manifests below with your SSH destinations and initially replace the entire `africa` mapping in each with `africa: {}`. Run `basedef host bootstrap` in each project once Docker is ready.
-2. Exchange and verify **only the public Wire pins** through a trusted channel. In `basedef/storage.pins.yml` read `wire` under `db1`; in `basedef/shop.pins.yml` read `wire` under `api`. Never use `endpoint`, `basedef auth id`, a controller key or a private agent key.
+2. Exchange and verify **only the public Wire pins** through a trusted channel. In `basedef/storage.pins.yml` read `wire` under `db1`; in `basedef/shop.pins.yml` read `wire` under `api`. Do not substitute the control `endpoint` or share private Host keys.
 3. Add the `peers` mappings below. **Replace both illustrative `key` values** with the verified foreign pins. The key under `peers` is the remote **Host name**, and `base` is the remote **Base name**.
 
 **`shop/basedef/basedef.yml`** — use the public `wire` value for `db1` from the storage pins file:
@@ -192,7 +192,7 @@ basedef service exec api sh -c 'printf "PING\r\nQUIT\r\n" | nc -w 3 cache.africa
 basedef accessory exec redis wget -qO- http://api.api.africa.wire:80/
 ```
 
-Look for `+PONG` and the nginx page. To test the exact storage Host, repeat the first request with `cache.db1.africa.wire`. To revoke the connection, remove the grants and peer entries and apply on both sides. A change of Host identity requires a newly verified pin, not a DNS change.
+Look for `+PONG` and the nginx page. To test the exact storage Host, repeat the first request with `cache.db1.africa.wire`. To remove access, remove the corresponding import, export and peer entries and apply on both sides. A change of Host identity requires a newly verified pin, not a DNS change.
 
 ## Choose one transport per Base
 
@@ -213,7 +213,7 @@ wire:
   transport: iroh
 ```
 
-Switchboard accepts streams only from pinned peers. By default allow outbound connectivity to discovery and relay services; restrictive NAT or egress filtering can affect latency or prevent a connection. To use only approved HTTPS relays, opt into [private iroh](iroh.md#use-your-own-relays) at enrollment. No separate Tailscale login is required for iroh itself, but clients must already be on any private network that carries their relay connection.
+Switchboards authenticate each other using Wire pins. A laptop instead presents its Wire credential and verifies the gateway's pin. By default allow outbound connectivity to discovery and relay services; restrictive NAT or egress filtering can affect latency or prevent a connection. To use only approved HTTPS relays, opt into [private iroh](iroh.md#use-your-own-relays) at enrollment. No separate Tailscale login is required for iroh itself, but clients must already be on any private network that carries their relay connection.
 
 When Switchboard stops normally, it notifies peers that its iroh connections are closing. A sudden outage can leave a cached connection looking live. If a new route stalls, Switchboard can open a fresh authenticated connection within the original setup deadline. This happens **before** any application bytes are forwarded. An explicit refusal is not a timeout, and established TCP sessions are never replayed.
 
@@ -232,7 +232,7 @@ wire:
 
 `userspace` is the default Tailscale mode. Bootstrap each relevant Host with `--env TS_AUTHKEY` or use another [secret adapter](secrets.md). Use keys suitable for the intended nodes and tightly scoped ACLs. The sidecar shares Switchboard's network namespace and has persistent state, a private SOCKS listener and TCP forwarding. It does not require `/dev/net/tun` or `NET_ADMIN`. Peer names normally use `bd-<base>-<host>` through MagicDNS. Set `addresses` to override names with known tailnet IPv4 addresses. The auth-key reference must still resolve on reconciliation.
 
-For **Headscale** in v0.2.1 and later, use a key from your Headscale server. The following fragment replaces the userspace example above:
+For **Headscale**, use a key from your Headscale server. The following fragment replaces the userspace example above:
 
 ```yaml
 wire:

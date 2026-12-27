@@ -1,4 +1,4 @@
-//! Explicit secret sources. Only admin Apply may supply operator env-file values;
+//! Explicit secret sources. Only Manifest Apply may supply operator env-file values;
 //! the Host resolves the remaining references without exposing them to CI.
 
 #[cfg(target_os = "linux")]

@@ -145,6 +145,6 @@ docker volume rm bd-fieldbook-state
 docker image rm fieldbook/web:one fieldbook/web:two fieldbook/web:broken
 ```
 
-Remove only tags you actually created. If enrollment imported a local image, also remove `basedef-agent:fieldbook`. Retire the lab's `basedef/fieldbook.pins.yml` with its project directory; keep your operator's private controller key. Never use a global prune for this.
+Remove only tags you actually created. If enrollment imported a local image, also remove `basedef-agent:fieldbook`. Retire the lab's `basedef/fieldbook.pins.yml` with its project directory. Never use a global prune for this.
 
 Next: [connect three machines](multi-host.md) or [build once and deploy through a registry](builders.md).

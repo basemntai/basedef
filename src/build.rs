@@ -99,6 +99,7 @@ pub async fn version(svc: &Service, explicit: Option<&str>, skip: bool) -> Resul
         return Ok(tag.into());
     }
     let rev = Command::new("git")
+        .env_remove("BASEDEF_DEPLOY_KEY")
         .args(["rev-parse", "--verify", "HEAD"])
         .output()
         .await
@@ -109,6 +110,7 @@ pub async fn version(svc: &Service, explicit: Option<&str>, skip: bool) -> Resul
     );
     let mut tag = String::from_utf8(rev.stdout)?.trim().to_owned();
     let dirty = Command::new("git")
+        .env_remove("BASEDEF_DEPLOY_KEY")
         .args(["status", "--porcelain"])
         .output()
         .await?;

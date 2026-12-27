@@ -1,11 +1,11 @@
-//! The first stream delegates a controller's Wire access to the authenticated
-//! QUIC endpoint. Subsequent streams carry only a session-local route index,
-//! never an address, a dial port, or a request to resolve a name.
-use std::time::Duration;
+//! The first stream proves the pinned gateway delegated access to the
+//! authenticated QUIC endpoint. Subsequent streams carry only a session-local
+//! route index, never an address, port, or name to resolve.
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, ensure};
 use iroh::{
-    Endpoint, EndpointId, PublicKey, SecretKey, Signature,
+    Endpoint, EndpointId, SecretKey, Signature,
     endpoint::{Connection, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream},
 };
 use serde::{Deserialize, Serialize};
@@ -16,13 +16,15 @@ use tokio::{
 };
 
 use crate::{
-    control,
+    control, host,
     iroh_config::{self, PrivateIroh},
-    manifest::label,
+    manifest::{Manifest, label},
+    rpc::Request,
 };
 
-pub(super) const ALPN: &[u8] = b"basedef/wire-join/1";
+pub(super) const ALPN: &[u8] = b"basedef/wire-join/2";
 pub(super) const SETUP: Duration = Duration::from_secs(30);
+const LEASE_SECONDS: u64 = 12 * 60 * 60;
 // The bridge admits at most 2045 names, each at most three DNS labels + .wire.
 const MAX_REGISTRY: usize = 512 * 1024;
 
@@ -44,36 +46,62 @@ pub(crate) struct Route {
     pub port: u16,
 }
 
-// The subject is implicit: the Switchboard supplies the authenticated remote
-// EndpointId after the full TLS handshake. A copied certificate is useless on
-// another connection without possession of that session's private key.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Claims {
+    base: String,
+    wire: String,
+    gateway: EndpointId,
+    subject: EndpointId,
+    issued: u64,
+    expires: u64,
+}
+
+impl Claims {
+    fn message(&self) -> Result<Vec<u8>> {
+        ensure!(
+            label(&self.base)
+                && self.base.len() <= 50
+                && label(&self.wire)
+                && self.gateway != self.subject
+                && (1..=LEASE_SECONDS).contains(&self.expires.saturating_sub(self.issued)),
+            "invalid Wire delegation"
+        );
+        Ok(serde_json::to_vec(&(ALPN, self))?)
+    }
+}
+
+// The Switchboard verifies the signature with its own public key and matches
+// the subject against the identity authenticated by the full TLS handshake.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Delegation {
-    pub(super) issuer: PublicKey,
-    base: String,
-    pub(super) wire: String,
-    gateway: EndpointId,
+    claims: Claims,
     signature: Signature,
 }
 
-fn message(
-    issuer: PublicKey,
-    base: &str,
-    wire: &str,
-    gateway: EndpointId,
-    subject: EndpointId,
-) -> Result<Vec<u8>> {
-    ensure!(
-        label(base) && base.len() <= 50 && label(wire) && issuer != subject && gateway != subject,
-        "invalid Wire delegation"
-    );
-    Ok(serde_json::to_vec(&(
-        ALPN, issuer, base, wire, gateway, subject,
-    ))?)
-}
-
 impl Delegation {
+    #[cfg(any(target_os = "linux", test))]
+    fn sign(
+        key: &SecretKey,
+        base: &str,
+        wire: &str,
+        subject: EndpointId,
+        issued: u64,
+        expires: u64,
+    ) -> Result<Self> {
+        let claims = Claims {
+            base: base.into(),
+            wire: wire.into(),
+            gateway: key.public(),
+            subject,
+            issued,
+            expires,
+        };
+        let signature = key.sign(&claims.message()?);
+        Ok(Self { claims, signature })
+    }
+
     pub(super) fn verify(
         &self,
         base: &str,
@@ -81,15 +109,74 @@ impl Delegation {
         subject: EndpointId,
     ) -> Result<()> {
         ensure!(
-            self.base == base && self.gateway == gateway,
+            self.claims.base == base && self.claims.gateway == gateway,
             "wrong Wire gateway or Base"
         );
-        self.issuer.verify(
-            &message(self.issuer, base, &self.wire, gateway, subject)?,
-            &self.signature,
-        )?;
+        ensure!(
+            self.claims.subject == subject,
+            "wrong Wire session identity"
+        );
+        gateway.verify(&self.claims.message()?, &self.signature)?;
         Ok(())
     }
+
+    pub(super) fn wire(&self) -> &str {
+        &self.claims.wire
+    }
+
+    pub(super) fn expires(&self) -> u64 {
+        self.claims.expires
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn lease(&self) -> Result<Duration> {
+        ensure!(
+            control::now()? >= self.claims.issued,
+            "Wire credential is not yet valid"
+        );
+        let left = remaining(self.expires())?;
+        ensure!(!left.is_zero(), "Wire credential expired");
+        Ok(left)
+    }
+}
+
+pub(crate) fn remaining(expires: u64) -> Result<Duration> {
+    Ok(Duration::from_secs(expires).saturating_sub(SystemTime::now().duration_since(UNIX_EPOCH)?))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn wire_public_key(ctx: &crate::Context) -> Result<iroh::PublicKey> {
+    Ok(super::wire_key(ctx)?.public())
+}
+
+/// Issue only after operator authorization on the agent. The Wire private
+/// key stays on the Host; the requester supplies only its ephemeral public key.
+#[cfg(target_os = "linux")]
+pub(crate) fn authorize(
+    ctx: &crate::Context,
+    base: &str,
+    wire: &str,
+    gateway: EndpointId,
+    subject: EndpointId,
+) -> Result<String> {
+    ensure!(ctx.base == base, "wrong Base for this Wire gateway");
+    let m = ctx.manifest()?;
+    ensure!(
+        m.base == base && m.hosts.contains_key(&ctx.host),
+        "installed Manifest does not match this Wire gateway"
+    );
+    ensure!(
+        wire == "default" || m.wires.contains_key(wire),
+        "Wire {wire} is not in the installed Manifest"
+    );
+    let key = super::wire_key(ctx)?;
+    ensure!(
+        key.public() == gateway,
+        "Wire gateway pin does not match this Host"
+    );
+    let now = control::now()?;
+    let delegation = Delegation::sign(&key, base, wire, subject, now, now + LEASE_SECONDS)?;
+    Ok(serde_json::to_string(&delegation)?)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -100,34 +187,46 @@ pub(crate) struct Credential {
 }
 
 impl Credential {
-    pub(crate) fn issue(base: &str, wire: &str, gateway: &str) -> Result<Self> {
-        let gateway = gateway.parse().context("invalid Host Wire identity")?;
-        Self::sign(&control::wire_controller()?, base, wire, gateway)
-    }
-
-    fn sign(controller: &SecretKey, base: &str, wire: &str, gateway: EndpointId) -> Result<Self> {
+    pub(crate) async fn issue(m: &Manifest, name: &str, wire: &str, pin: &str) -> Result<Self> {
+        let gateway = pin.parse().context("invalid Host Wire pin")?;
         let key = SecretKey::generate();
-        let issuer = controller.public();
-        let signature = controller.sign(&message(issuer, base, wire, gateway, key.public())?);
-        Ok(Self {
-            key,
-            delegation: Delegation {
-                issuer,
-                base: base.into(),
+        let response = host::request(
+            m,
+            name,
+            &Request::WireJoin {
+                base: m.base.clone(),
                 wire: wire.into(),
                 gateway,
-                signature,
+                subject: key.public(),
             },
-        })
+        )
+        .await?;
+        let delegation = serde_json::from_str(&response)
+            .context("invalid Wire credential response; check the Host agent version")?;
+        let credential = Self { key, delegation };
+        credential.verify(&m.base, wire, gateway)?;
+        ensure!(
+            control::now()? < credential.expires(),
+            "Wire credential expired"
+        );
+        Ok(credential)
+    }
+
+    fn verify(&self, base: &str, wire: &str, gateway: EndpointId) -> Result<()> {
+        ensure!(self.delegation.wire() == wire, "wrong Wire delegation");
+        self.delegation.verify(base, gateway, self.key.public())
     }
 
     pub(crate) fn validate(&self, base: &str, wire: &str) -> Result<()> {
-        ensure!(self.delegation.wire == wire, "wrong Wire delegation");
-        self.delegation
-            .verify(base, self.delegation.gateway, self.key.public())
+        self.verify(base, wire, self.delegation.claims.gateway)
+    }
+
+    pub(crate) fn expires(&self) -> u64 {
+        self.delegation.expires()
     }
 
     pub(crate) async fn connect(&self, private: Option<&PrivateIroh>) -> Result<Session> {
+        ensure!(control::now()? < self.expires(), "Wire credential expired");
         // Outgoing only: resolve the enrolled gateway without publishing the
         // laptop, accepting connections, or requesting a router port mapping.
         let client = iroh_config::client(private)?
@@ -140,7 +239,7 @@ impl Credential {
     }
 
     async fn join(&self, client: Endpoint, private: Option<&PrivateIroh>) -> Result<Session> {
-        let gateway = iroh_config::address(private, self.delegation.gateway);
+        let gateway = iroh_config::address(private, self.delegation.claims.gateway);
         let connection = timeout(SETUP, client.connect(gateway, ALPN))
             .await
             .context("Wire gateway connection timed out")??;
@@ -160,7 +259,7 @@ impl Credential {
         .await
         .context("Wire join timed out")?
         .context(
-            "Wire join denied or unavailable; check the enrolled controller, Wire and Callsigns",
+            "Wire join denied or unavailable; check the gateway version, lease and Callsigns",
         )?;
         Ok(Session {
             routes,

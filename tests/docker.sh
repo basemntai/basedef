@@ -7,7 +7,7 @@ base=smoke-$(basename "$work" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')
 prefix=bd-$base
 cd "$work"
 export HOME="$work" DEMO_VALUE=redacted-smoke-value
-unset BASEDEF_DEPLOY_TOKEN BASEDEF_GITHUB_AUDIENCE BASEDEF_AGENT_BINARY
+unset BASEDEF_DEPLOY_KEY BASEDEF_DEPLOY_TOKEN BASEDEF_GITHUB_AUDIENCE BASEDEF_AGENT_BINARY
 cleanup() {
     docker rm -fv "$prefix-agent" >/dev/null 2>&1 || :
     docker ps -aq --filter "label=basedef.base=$base" | xargs -r docker rm -fv >/dev/null || :
@@ -209,7 +209,7 @@ rm basedef/hooks/pre-deploy entered proceed
 
 # One unreachable Host must release the other reservation without applying.
 printf 'hosts: {unreachable: {}}\n' >basedef/basedef.partial.yml
-reject 'no pinned endpoint' -d partial deploy api -P --version v1
+reject 'set the Host address' -d partial deploy api -P --version v1
 "$bin" lock status | grep -F '[dev] unlocked'
 "$bin" audit | cmp - audit-before
 

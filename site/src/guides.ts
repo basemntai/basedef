@@ -5,7 +5,7 @@ export const groups = [
     ['quick-reference', 'CLI quick reference'],
     ['getting-started', 'Getting started'], ['first-deploy', 'First Deploy'],
     ['multiple-apps', 'Multiple applications'], ['multi-host', 'Three-Host lab'],
-    ['examples', 'Examples'], ['kamal', 'Moving from Kamal'],
+    ['examples', 'Examples'],
   ] },
   { title: 'Configuration', pages: [
     ['project-layout', 'Project layout'], ['project', 'Init, setup & apply'],
@@ -28,7 +28,7 @@ export const groups = [
   ] },
   { title: 'Access & secrets', pages: [
     ['opkssh', 'opkssh & Pigeons'], ['control-and-ci', 'Control & CI'],
-    ['access-policy', 'Controller grants'], ['ci-recipes', 'CI workflows'],
+    ['access-policy', 'Operator access'], ['ci-recipes', 'CI workflows'],
     ['secrets', 'Secret sources'], ['deadbolt', 'Set up Deadbolt'],
     ['secret-providers', 'Vaults & 1Password'],
   ] },

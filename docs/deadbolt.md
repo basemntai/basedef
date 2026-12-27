@@ -9,7 +9,7 @@
 | Your laptop | `basedef` and the Deadbolt CLI. You create the vault, edit secrets and approve new devices. |
 | Each Host that needs the vault | Linux and Docker. The basedef agent starts a separate Deadbolt container and keeps it unlocked for unattended use. No extra public port or system service. |
 | Your application | Reads an environment variable or a mounted file. No Deadbolt SDK or login. |
-| Deploy-only CI | Requests a Release. It doesn't need Deadbolt, the vault passphrase or your application secrets. |
+| CI releasing a prebuilt image with `--skip-apply` | Uses the installed references. The runner doesn't need Deadbolt, the vault passphrase or a copy of application secrets. |
 
 This example gives `SESSION_KEY` to the API on Host `api`. If the inference Service doesn't use Deadbolt, **don't pair its Host `inference`**. A paired Host is a member of the **whole vault**. Use a dedicated application or environment vault, never your personal password vault.
 

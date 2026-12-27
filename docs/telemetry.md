@@ -41,7 +41,7 @@ basedef --host api service logs api -n 20 -t
 basedef --host api host logs -n 50 --grep 'log forwarding'
 ```
 
-For a new Base, follow [enrollment and first Deploy](getting-started.md) instead. Applying a change to `logging.otel` starts, changes or stops forwarding on the selected Hosts, including current containers. It doesn't create a new Release or replay an existing container's old history. An operator `deploy` applies these changes before rollout unless you pass `--skip-apply`. Upgrade pre-v0.4 agents before applying these fields.
+For a new Base, follow [enrollment and first Deploy](getting-started.md) instead. Applying a change to `logging.otel` starts, changes or stops forwarding on the selected Hosts, including current containers. It doesn't create a new Release or replay an existing container's old history. An operator `deploy` applies these changes before rollout unless you pass `--skip-apply`.
 
 Send a recognizable request to your app, then search the backend for the same request ID, `service.name=api` and `basedef.base=shop`. A successful `secrets check` means the references resolve, not that the remote provider accepted a record. Don't use `service exec api echo ...` as a probe: Docker captures the output of exec separately from the main container process.
 
@@ -93,7 +93,7 @@ output:
 
 `path` is a **directory**, not a filename. It is relative to the working directory unless absolute. Each logged command gets a separate `<timestamp>-<command>-<random>.log` file (`0600`, new directories `0700`). The CLI stages output outside the build and saves the file when the command finishes, including on ordinary command failure. Killing the CLI can lose a pending file. Normal console output remains available. On CI, collect files as restricted artifacts before the runner expires. Set retention on that machine. This setting doesn't rotate Docker logs or replace `basedef audit`.
 
-Both `output` sinks cover `setup`, `deploy`, `redeploy`, `rollback`, all `build` commands, `manifest apply` and Service or accessory `boot` and `reboot`. Aliases use the command they expand to. Records include deployment progress, Host responses, Buildx and hook output, and the final result. Log files prefix records with Unix nanoseconds. CLI parsing and Manifest validation happen before capture. Reading logs, inspecting a Manifest, `exec`, registry login, token generation and other diagnostics don't create files or OTLP Deploy events.
+Both `output` sinks cover `setup`, `deploy`, `redeploy`, `rollback`, all `build` commands, `manifest apply` and Service or accessory `boot` and `reboot`. Aliases use the command they expand to. Records include deployment progress, Host responses, Buildx and hook output, and the final result. Log files prefix records with Unix nanoseconds. CLI parsing and Manifest validation happen before capture. Reading logs, inspecting a Manifest, `exec`, registry login and `deploy-key` commands don't create files or OTLP Deploy events. `deploy-key create` still prints a private credential: do not capture or export its output as a log.
 
 Deployment lines over 16 KiB are replaced with an omission notice in the sinks, not on the terminal. The OTLP queue is bounded. A slow backend can cause dropped events, and the CLI allows up to four seconds at exit to flush remote output. File or export errors warn without changing the Deploy's exit status.
 
@@ -109,7 +109,7 @@ output:
       Authorization: env://CI_LOGS_AUTH
 ```
 
-Use an **ingest-only** credential. `env://CI_LOGS_AUTH` here means the runner's environment. For `logging.otel`, `env://` instead means the **agent's** environment. The two places need not share credentials. A CI runner that only deploys prebuilt images doesn't need the application log credential installed on the Host.
+Use an **ingest-only** credential. `env://CI_LOGS_AUTH` here means the runner's environment. For `logging.otel`, `env://` instead means the **agent's** environment. The two places need not share credentials. A CI runner using `deploy -P --skip-apply` does not need a copy of the application log credential installed on the Host.
 
 ## Configure a provider
 

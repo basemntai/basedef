@@ -1,134 +1,70 @@
 # Access and CI
 
-[Docs](README.md) · [Enrollment](getting-started.md) · [Secret sources](secrets.md)
+[Docs](README.md) · [SSH access and recovery](access-policy.md) · [CI recipes](ci-recipes.md) · [Secret sources](secrets.md)
 
-Separate **who can deploy**, **who can pull an image**, and **what the Service can read**. An iroh Deploy credential does not log the builder into a registry or unlock a vault.
-
-For a complete worked example, [grant a reader access for one hour](access-policy.md) or [publish and deploy from separate CI jobs](ci-recipes.md).
+Operators normally use Docker over SSH or their current Docker context. A trusted CI runner can use the same path, or authenticate to the pinned agent over iroh with a reusable **Deploy key**. Basedef doesn't need a hosted identity provider for either path.
 
 ## Control paths
 
 | `control.transport` | How commands reach the Host |
 | --- | --- |
-| Omitted | Local Docker for `address: local` without CI credentials; otherwise iroh. |
-| `iroh` | Authenticated, relay-based control RPC to the pinned Host endpoint. No public control listener or SSH key on the runner. |
+| Omitted | `BASEDEF_DEPLOY_KEY` selects pinned iroh. Without it, `address: local` uses the current Docker context; any other address is SSH. |
+| `iroh` | Pinned iroh control. Ordinary agent commands require `BASEDEF_DEPLOY_KEY`. Remove this setting to use the default operator path. |
 | `local` | Docker CLI on the current context. Requires `address: local`. |
-| `ssh` | Docker CLI over SSH to `hosts.<name>.address`. Requires a non-local address. |
-| `tailscale` | The same Docker-over-SSH path, using an SSH destination reachable over your tailnet. Does **not** join a tailnet, issue a key or perform native Tailscale RPC. |
+| `ssh` | Docker over SSH to `hosts.<name>.address`. Requires a non-local address. |
+| `tailscale` | The same Docker-over-SSH path, using an SSH destination on your existing tailnet. Doesn't join the tailnet or use native Tailscale RPC. |
 
-The local, SSH and Tailscale paths invoke the agent's private control socket via Docker exec. They have Host-admin privileges, **not** the reduced permissions of an iroh grant. Use `iroh` for scoped access. CI credential variables disable Docker-based control and bootstrap. `wire.transport` governs application traffic separately.
+Explicit `local`, `ssh` and `tailscale` don't accept `BASEDEF_DEPLOY_KEY`. A bad or rejected key never falls back to Docker. Bootstrap, Host upgrades and Deploy-key management use existing Docker access by `address`, even if the project's transport is `iroh`. Unset the key before these operations. Top-level `setup` also applies and deploys, so use it with the default or explicit Docker transport.
 
-With [private iroh](iroh.md#use-your-own-relays), both ends of iroh control use only the configured HTTPS relays. Give each operator and runner the approved Manifest and verified pins, use matching builds and make sure the runner can resolve and reach those relays. Use a runner inside the approved network if the relay isn't reachable from your hosted runner. Relay access doesn't replace a controller, Deploy token or OIDC grant.
+`wire.transport` is separate. Neither SSH nor iroh control automatically joins a Wire. You don't need a Wire join to Deploy. For [pinning and routing a laptop session](wire-join.md), authorize a separate, bounded Wire lease.
 
 ### Bootstrap with Tailscale, then deploy over iroh
 
-Leave `hosts.api.address` set to the tailnet SSH destination, such as `deploy@api`. Use `control.transport: iroh` and `wire.transport: iroh`. From a laptop on the tailnet, run `basedef host bootstrap` with Docker installed. Review the public pins and distribute the approved Manifest and pins to CI. Configure a scoped Deploy grant before using it. The runner doesn't need SSH or a public IP for the Host. It only needs tailnet access if that's how it reaches your relay or another CI dependency. Keep the SSH path for intentional bootstrap or replacement.
+Set `hosts.api.address` to a verified SSH destination on your tailnet, such as `deploy@api`. Leave `control.transport` unset. Bootstrap through that Docker-over-SSH path and verify both public pins. The operator keeps using SSH; a runner with the Deploy key and the reviewed Manifest and pins connects over iroh without joining the tailnet. With [private iroh](iroh.md#use-your-own-relays), allow DNS and HTTPS to the configured relays on both sides; there is no public relay or discovery fallback.
 
-Separately, configure public DNS at your provider or opt into [Cloudflare address management](cloudflare.md#manage-public-dns-automatically). Public IP discovery runs on the ingress agent, not the CI runner. A private application or Cloudflare Tunnel doesn't need public origin address records.
+Public ingress and DNS are independent of both paths. Configure DNS yourself or opt into [Cloudflare address management](cloudflare.md#manage-public-dns-automatically). Host address discovery runs on the ingress agent, not the CI runner.
 
 ## Enrollment and operator access
 
-`basedef auth id` creates or reads `$HOME/.basedef/controller.key` (Windows: `%USERPROFILE%\.basedef\controller.key`) and prints its public ID. Keep the directory private and the key owner-only. Installing the CLI grants no access. Creating an agent or re-enrolling with `host bootstrap --replace` enrolls the current operator as admin in addition to the Manifest's policy. Neither `manifest apply` nor a code-only [host upgrade](upgrading.md#upgrade-an-enrolled-host) changes that policy. To add or revoke controllers, change `control.policy` and re-enroll affected Hosts with `host bootstrap --replace` from a trusted operator. Re-pass all required `--env NAME` flags.
+Bootstrap installs the agent and Switchboard and records their public identities. It doesn't create an operator identity. Anyone with authorized Docker access to the Engine can manage the Base there. Operators need their own SSH and Docker access, not a key from the person who enrolled the Host.
 
-```yaml
-control:
-  transport: iroh
-  policy:
-    controllers:
-      - id: "<lowercase-hex-output-of-basedef-auth-id>"
-        scopes: [read]
-        service: api
-```
+Keep `basedef/<base>.pins.yml` with the reviewed Manifest for the intended destination. `endpoint` authenticates iroh control; `wire` authenticates the Switchboard. Explicit `hosts.<name>.endpoint` and `wire.peers.<name>` entries take precedence. Stop on a mismatch. Verify the target Engine and restore the original state or verify a planned identity change out of band.
 
-Replace the example ID before checking the Manifest. `service` and `expires` (Unix epoch seconds) are optional. Omit `service` only if the grant should apply across the Base. Each request must be allowed by one live grant. A Service-bound grant does not authorize a Base-wide status call; use `basedef status api`.
+For a [cross-Base Wire](networking.md#connect-two-bases), exchange only the relevant Hosts' public `wire` pins. Both operators must approve the imports and exports. Wire exports authorize application traffic, not control RPC.
 
-| Scope | Remote operations |
-| --- | --- |
-| `wire` | [Laptop Wire access](wire-join.md) to registered TCP routes; not control RPC or permission to deploy. Restrict a wire-only grant with `wire` and `service`. |
-| `read` | Status, Release history, logs, routes, audit, secret status, lock status and Host identity |
-| `deploy` | Pull or deploy a registry version of an approved workload, including prebuilt `boot` and `reboot`; no local-image selection |
-| `exec` | Execute a command inside the workload. Treat as access to all its secrets. |
-| `admin` | Includes the other scopes; unscoped admin is required for Apply, maintenance lock changes, `start`, `stop`, `restart`, `remove`, rollback, pruning, pairing, secret checks, ingress sync and `--local-image`. |
+## Create, list and revoke Deploy keys
 
-[Automatic Deploy locks](deployments.md#automatic-deploy-locks) use the same Host agents over every control path. For a registry rollout without Apply, `deploy` on the target workload suffices to reserve, renew and release the Host. For multiple workloads, the first one targeted on each Host determines the reservation's scope. Each rollout still needs its own authorization. A Deploy with Apply, rollback or `--local-image` needs unscoped `admin` for the reservation too. Inspecting `lock status` requires unscoped `read`.
-
-Only share the **public** `basedef/<base>.pins.yml`. Record it for each destination. `endpoint` authenticates the control agent; `wire` authenticates its Wire peer. Never silence a mismatch by blindly deleting the file. Check the target Engine and restore the old state or verify a deliberate replacement out of band.
-
-For a [cross-Base Wire](networking.md#connect-two-bases), exchange only the relevant Hosts' public `wire` values. Both operators must approve the peer pins and Callsign grants in their own Manifests. A Wire export permits application traffic, not control RPC. A Deploy grant doesn't authorize changing Wire membership, imports, exports or pins.
-
-A normal `deploy` sends an admin Apply before rollout. `BASEDEF_DEPLOY_TOKEN` and `BASEDEF_GITHUB_AUDIENCE` skip this step automatically. With a controller key limited to `deploy` or a Service, use `basedef deploy api -P --version v42 --skip-apply` explicitly. Apply failures, including authorization failures, abort rollout. Don't broaden grants to bypass a failure.
-
-## Short-lived Deploy tokens
-
-A trusted admin can issue a token for one Base and optionally one workload. `--ttl` is in seconds, default 600, range 1–3600. The command writes a **secret** to stdout. Send it directly to a secure credential store, not a terminal transcript. For a private shell with tracing off:
+On a trusted operator machine with working Docker access and **both verified public pins** for each selected Host, run:
 
 ```sh
-(
-  set +x
-  set -eu
-  token=$(basedef auth token --service api --ttl 300)
-  BASEDEF_DEPLOY_TOKEN="${token:?}" basedef deploy api -P --version v42
-)
+set +x
+set -eu
+umask 077
+key_file=$(mktemp "${TMPDIR:-/tmp}/basedef-ci-api.XXXXXXXX")
+basedef --host api deploy-key create ci-api > "$key_file"
+basedef --host api deploy-key list
 ```
 
-The token is reusable until expiry while the issuer remains authorized. The token proof is bound to a specific connection. It cannot authorize `status`, `logs`, `rollback`, `exec` or `manifest apply`. Use a separately authorized reader to inspect the result. Do not configure a token and OIDC simultaneously.
+`create` generates one private key, installs its **public** half on each selected Host without restarting anything, and prints the private value once. Use a lowercase DNS label like `ci-api`. Names are per Host; existing names aren't overwritten. `--host`, `--site` and `--tag` limit which Hosts trust the key. If registration fails, check each selected Host with `deploy-key list` before retrying. Move the private value into the runner's protected secret store and remove the temporary copy. Never log the value or commit it to the repository.
 
-## GitHub Actions without SSH keys
+To remove a key from a Host, use `basedef --host api deploy-key revoke ci-api` over Docker, with `BASEDEF_DEPLOY_KEY` unset. Repeat on every Host where it was installed. For a planned rotation, create a distinct name and switch the job before revoking the old key. `list` shows names and public keys, never the private value. Revocation denies new key-based RPCs, not work already accepted or a Wire lease already issued.
 
-Use a protected GitHub environment and a trusted branch. The example assumes your application repository is `example/shop`, a previous build has pushed `registry.example.org/team/api:<commit SHA>`, and the application repository contains `basedef/basedef.yml` and the public pins. Update the sample names and numeric **repository** ID. The Host already needs registry pull access and an installed Manifest.
+**Treat the private key as Host-admin access.** It can call agent operations such as Apply, Status, logs, exec, rollback, locks, `--local-image` and explicit `wire join`. The CLI requires Docker for Deploy-key management, bootstrap and Host upgrades, but root-equivalent workload or Manifest changes can establish lasting Host access. Neither a Service selector nor `--skip-apply` restricts what the key can do. Enroll it only where the job needs it and keep it out of builders, untrusted pull requests and shared shells.
 
-**1. Enroll the trust policy** in the application Manifest before running CI:
+## Deploy a prebuilt image
 
-```yaml
-control:
-  transport: iroh
-  policy:
-    github:
-      - repository: example/shop
-        repository_id: "123456789"
-        workflow_ref: example/shop/.github/workflows/deploy.yml@refs/heads/main
-        environment: production
-        audience: basedef:shop-production
-        service: api
+Provide `BASEDEF_DEPLOY_KEY` securely to the step that needs agent access. With the reviewed Manifest and public pins, the job can run this without Docker or SSH:
+
+```sh
+basedef --jsonl --host api deploy api -P --version v42 --skip-apply
 ```
 
-`repository_id` is optional but recommended; it prevents trusting a new repository with a reused name. `repository`, `workflow_ref`, `environment` and `audience` are required exact matches. Use a distinct audience per Base. Review workflow and environment protections before granting Deploy access. Apply the policy at bootstrap or with a deliberate agent replacement.
+A normal `deploy` **applies the Manifest first**, on either control path. Use `--skip-apply` explicitly for image-only jobs. `-P` skips build and push, not Apply. The Host uses its installed settings and its own registry pull credentials. An Apply failure aborts the rollout; no fallback uses the previous settings. The iroh control connection is temporary and doesn't start a Wire session.
 
-**2. Save this workflow** as `.github/workflows/deploy.yml` in the application repository. This manual workflow deploys the selected `main` commit **after its image exists**. Pin the CLI version you have reviewed and deployed to Hosts. The checkout below is pinned to [v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1).
+### GitHub Actions without SSH keys
 
-```yaml
-name: Deploy API
-on: workflow_dispatch
-permissions:
-  contents: read
-  id-token: write
-concurrency:
-  group: shop-production-api
-  cancel-in-progress: false
-jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Install basedef
-        env:
-          BASEDEF_VERSION: v0.15.0
-        run: |
-          curl -fsSL "https://raw.githubusercontent.com/kush-js/basedef/$BASEDEF_VERSION/install.sh" -o "$RUNNER_TEMP/install.sh"
-          sh "$RUNNER_TEMP/install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Deploy the prebuilt commit
-        env:
-          BASEDEF_GITHUB_AUDIENCE: basedef:shop-production
-        run: basedef --jsonl deploy api -P --version "$GITHUB_SHA"
-```
+Use the [worked publish-and-Deploy workflow](ci-recipes.md#publish-and-deploy-with-github-actions), or inject the same kind of protected key on your own runner. Keep the image-push credential, Deploy key, Host pull credential and application secrets separate. Protect the workflow and hooks as well as the branch and environment. Anyone who can change the Deploy job or use its key can run commands on the enrolled Hosts.
 
-The installer and binary come from the same tag. No Rust toolchain is needed. If using `-d prod`, commit the overlay and corresponding pins, and pass the destination on the Deploy command too.
+## Run CI over SSH instead
 
-**3. Verify the rollout.** GitHub supplies `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` when [OIDC permissions](https://docs.github.com/en/actions/reference/security/oidc) are available. The CLI requests a job JWT whose audience includes the connection binding. The Host verifies GitHub's signature and claims. Ensure Host time, HTTPS access to the GitHub signing keys and iroh relay connectivity. No separate OIDC broker is required.
-
-`BASEDEF_GITHUB_AUDIENCE` enables Deploy-only access. Don't append `basedef status` to that job with the same credential. Inspect the job's rollout output and use an external application smoke check or a separate trusted operator. Anyone who controls the workflow, hooks or pushed Artifact may run code with application credentials. Never deploy from untrusted pull request code.
+Use an isolated runner with ordinary OpenSSH and the Docker client. Supply a trusted SSH identity and pinned known-host entry. If the Engine is private, establish your own WireGuard or Tailscale path first, for example with a short-lived runner credential and firewall rules that allow only SSH to the intended Host. VPN membership is not SSH or Docker authorization. Use the Manifest's SSH address with `control.transport` unset and no Deploy key in the environment. This path also has Host-admin access; see [the runner recipe](ci-recipes.md#use-ssh-over-your-own-network).

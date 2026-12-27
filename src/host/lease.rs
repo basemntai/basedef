@@ -10,8 +10,7 @@ use anyhow::{Context as _, Result, ensure};
 use futures_util::future::join_all;
 use tokio::time::{Instant, sleep_until, timeout};
 
-// A release-only controller authenticates the reservation with one of the
-// Services it is deploying on this Host. Apply and rollback require admin.
+// For image-only changes the Host verifies placement before reserving.
 pub(crate) type Target<'a> = (&'a str, Option<&'a str>);
 
 pub(crate) fn locked(owner: LeaseId, request: Request) -> Request {

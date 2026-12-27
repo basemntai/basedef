@@ -1,6 +1,6 @@
 [package]
 name = "basedef"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 description = "Deploy containerized services on Linux hosts with plain Docker"
 license = "MIT"
@@ -28,7 +28,6 @@ iroh-relay = { version = "1.7", default-features = false, features = ["tls-ring-
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "logs"] }
 prost = "0.14"
 rand = "0.9"
-ring = "0.17"
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots", "json", "stream"] }
 rustls = { version = "0.23", default-features = false }
 semver = "1"

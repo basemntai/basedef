@@ -72,7 +72,7 @@ APPROVED_API_BASE=inference-demo APPROVED_API_RELEASE=v42 \
   basedef --host api deploy api -P --version v42 --skip-apply
 ```
 
-In CI, source those inputs from a protected approval step. A developer can change or omit a local script. Use [Host authorization](control-and-ci.md) and protected registry tags for enforcement. Matching a mutable tag doesn't prove the image bytes are unchanged.
+In CI, source those inputs from a protected approval step. A developer can change or omit a local script. Limit who can access the [Deploy key](control-and-ci.md) or SSH/Docker credentials, run trusted hooks only, and protect registry tags. A hook is not an authorization boundary, and matching a mutable tag doesn't prove the image bytes are unchanged.
 
 ## Check source before publishing
 
@@ -102,7 +102,7 @@ There are three events, each at most once **per selected workload per invocation
 
 Without a Service argument, `basedef deploy` finishes `api` before starting `inference` in the example. A nonzero exit stops the command and skips later work. A failed `pre-deploy` may leave a pushed image; a failed `post-deploy` leaves the new Release installed. A Host failure can leave mixed versions without a `post-deploy` notification. Inspect [Status and Release history](operations.md#recover-a-partial-rollout) before retrying. Separate canary and promotion invocations run separate hooks, so make notifications safe to repeat.
 
-`setup api` has already enrolled and applied to selected Hosts before deployment hooks run. With all example Hosts selected it boots `redis` and runs its deployment hooks before building `api`. A guard on `api` can't undo that work. A Deploy-only CI credential also can't run `status` from a hook; use a separate reader or an application check with its own timeout.
+`setup api` has already enrolled and applied to selected Hosts before deployment hooks run. With all example Hosts selected it boots `redis` and runs its deployment hooks before building `api`. A guard on `api` can't undo that work. A hook running with a Deploy key can issue other basedef commands, including mutations. Keep untrusted scripts out of that job. Use a bounded application check to verify the actual client path.
 
 ## Keep database migrations separate
 

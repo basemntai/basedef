@@ -1,16 +1,11 @@
-//! One authenticated request per QUIC connection. A fresh client transport key
-//! lets parallel CLI processes share a controller without competing at a relay.
-//! Both signed proofs and GitHub tokens are bound to this exact TLS session.
+//! One pinned, authenticated operator request per QUIC connection.
+//! The enrolled Deploy key proves possession on this exact TLS session.
 
 mod auth;
-mod github;
 
-use std::time::Duration;
 #[cfg(target_os = "linux")]
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 #[cfg(target_os = "linux")]
@@ -31,15 +26,16 @@ use crate::{
     iroh_config::{self, PrivateIroh},
     rpc::Request,
 };
-use auth::Proof;
+#[cfg(target_os = "linux")]
+use auth::AuthorizedKey;
 #[cfg(target_os = "linux")]
 pub use auth::agent_id;
-pub(crate) use auth::wire_controller;
+use auth::{Proof, deploy_key};
 #[cfg(target_os = "linux")]
-pub(crate) use auth::{Grant, now};
-pub use auth::{Policy, admin_policy, controller_id, token};
+pub(crate) use auth::{add_key, keys, remove_key};
+pub(crate) use auth::{generate_key, now};
 
-const ALPN: &[u8] = b"basedef/control/1";
+const ALPN: &[u8] = b"basedef/control/deploy-key/1";
 const MAX_REQUEST: usize = 2 * 1024 * 1024;
 const MAX_LINE: usize = 8 * 1024 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(30);
@@ -49,7 +45,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 fn channel(connection: &Connection) -> Result<[u8; 32]> {
     let mut binding = [0; 32];
     connection
-        .export_keying_material(&mut binding, b"EXPORTER-basedef-control", ALPN)
+        .export_keying_material(&mut binding, b"EXPORTER-basedef-operator", ALPN)
         .map_err(|_| anyhow!("could not bind credentials to the control connection"))?;
     Ok(binding)
 }
@@ -67,7 +63,6 @@ fn transport() -> QuicTransportConfig {
 
 #[cfg(target_os = "linux")]
 pub async fn bind(ctx: &Context) -> Result<Endpoint> {
-    ctx.policy.validate()?;
     Ok(iroh_config::host(ctx.iroh.as_deref())?
         .clear_ip_transports()
         .secret_key(auth::agent_key(ctx)?)
@@ -79,7 +74,7 @@ pub async fn bind(ctx: &Context) -> Result<Endpoint> {
 
 #[cfg(target_os = "linux")]
 pub async fn serve(ctx: Context, endpoint: &Endpoint) -> Result<()> {
-    let state = Arc::new((ctx, github::Verifier::default()));
+    let state = Arc::new(ctx);
     let slots = Arc::new(Semaphore::new(32));
     while let Some(incoming) = endpoint.accept().await {
         let Ok(slot) = slots.clone().try_acquire_owned() else {
@@ -89,7 +84,7 @@ pub async fn serve(ctx: Context, endpoint: &Endpoint) -> Result<()> {
         let state = state.clone();
         tokio::spawn(async move {
             let _slot = slot;
-            if handle(incoming, &state.0, &state.1).await.is_err() {
+            if handle(incoming, &state).await.is_err() {
                 // Transport errors can contain untrusted peer-supplied text.
                 eprintln!("control connection interrupted");
             }
@@ -99,7 +94,7 @@ pub async fn serve(ctx: Context, endpoint: &Endpoint) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-async fn handle(incoming: Incoming, ctx: &Context, verifier: &github::Verifier) -> Result<()> {
+async fn handle(incoming: Incoming, ctx: &Context) -> Result<()> {
     // Complete the handshake before accepting data; never execute in 0-RTT.
     let (connection, mut send, mut recv) = timeout(HANDSHAKE, async {
         let connection = incoming.await?;
@@ -108,26 +103,19 @@ async fn handle(incoming: Incoming, ctx: &Context, verifier: &github::Verifier) 
     })
     .await??;
     let bytes = timeout(HANDSHAKE, recv.read_to_end(MAX_REQUEST)).await??;
-    let request = async {
+    let request = (|| {
         let (proof, req): (Proof, Request) = serde_json::from_slice(&bytes)?;
         drop(bytes);
-        let (actor, expires) = proof
-            .authorize(
-                &ctx.policy,
-                &ctx.base,
-                req.scope(),
-                &channel(&connection)?,
-                verifier,
-            )
-            .await?;
-        Ok::<_, anyhow::Error>((actor, expires, req))
-    }
-    .await;
+        let action = req
+            .operator_action()
+            .context("not an iroh control operation")?;
+        let key = proof.authorize(ctx, &channel(&connection)?)?;
+        Ok::<_, anyhow::Error>((key, action, req))
+    })();
     match request {
-        Ok((actor, expires, req)) => {
-            let (action, service) = req.scope();
-            eprintln!("control allowed {actor:?} {action} {service:?}");
-            execute(ctx, req, &mut send, expires).await?;
+        Ok((key, action, req)) => {
+            eprintln!("control allowed deploy key {:?} {action}", key.name);
+            execute(ctx, req, action, &key, &mut send).await?;
         }
         Err(_) => {
             eprintln!("control rejected {}", connection.remote_id());
@@ -179,34 +167,26 @@ async fn pump(send: &mut SendStream, lines: &mut mpsc::Receiver<String>) -> Resu
 async fn execute(
     ctx: &Context,
     req: Request,
+    action: &str,
+    key: &AuthorizedKey,
     send: &mut SendStream,
-    expires: Option<u64>,
 ) -> Result<()> {
-    let interactive = matches!(req.scope().0, "read" | "exec");
     let (tx, mut rx) = mpsc::channel(8);
     let work = rpc::run(ctx, req, tx);
-    let result = if interactive {
-        // Even a quiet logs --follow must end on disconnect or grant expiry.
+    let result = if matches!(action, "read" | "exec") {
         let stopped = send.stopped();
-        let stream = async {
-            tokio::select! {
-                _ = stopped => bail!("control reader disconnected"),
-                result = pump(send, &mut rx) => result,
-            }
+        let run = async {
+            // Deliver queued output before forwarding a command error.
+            tokio::try_join!(async { Ok(work.await) }, pump(send, &mut rx))
         };
-        // Preserve any queued output before forwarding a command error.
-        let run = async { tokio::try_join!(async { Ok(work.await) }, stream) };
-        match expires {
-            Some(exp) => {
-                let remaining = Duration::from_secs(exp)
-                    .checked_sub(SystemTime::now().duration_since(UNIX_EPOCH)?)
-                    .context("controller authorization expired")?;
-                timeout(remaining, run).await??.0
-            }
-            None => run.await?.0,
+        tokio::select! {
+            _ = stopped => bail!("control reader disconnected"),
+            // Cancellation might interrupt a frame; close instead of appending a status.
+            result = key.until_revoked(ctx) => return result,
+            result = run => result?.0,
         }
     } else {
-        // Never cancel a rollout halfway through because a laptop went away.
+        // A disconnect doesn't cancel a rollout; drain output so it can finish.
         let (result, delivery) = tokio::join!(work, async {
             let delivered = pump(send, &mut rx).await;
             if delivered.is_err() {
@@ -230,6 +210,11 @@ pub async fn call(
     req: &Request,
     emit: impl FnMut(&str) + Send,
 ) -> Result<()> {
+    ensure!(
+        req.operator_action().is_some(),
+        "this operation requires SSH or local Docker access"
+    );
+    let key = deploy_key()?;
     let host = endpoint
         .parse::<PublicKey>()
         .context("invalid Host control endpoint")?;
@@ -246,7 +231,7 @@ pub async fn call(
         )
         .await
         .context("control connection timed out")??;
-        let proof = Proof::create(&channel(&connection)?, req.scope().0).await?;
+        let proof = Proof::create(&key, &channel(&connection)?);
         let bytes = serde_json::to_vec(&(proof, req))?;
         ensure!(bytes.len() <= MAX_REQUEST, "control request too large");
         let mut recv = timeout(HANDSHAKE, async {
@@ -293,7 +278,9 @@ async fn receive(reader: &mut (impl AsyncRead + Unpin), mut emit: impl FnMut(&st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iroh::{SecretKey, endpoint::presets};
+    #[cfg(target_os = "linux")]
+    use iroh::SecretKey;
+    use iroh::endpoint::presets;
 
     #[tokio::test]
     async fn missing_status_and_oversize_frames_fail_closed() {
@@ -306,13 +293,13 @@ mod tests {
         }
     }
 
-    pub(super) struct Loopback {
+    struct Loopback {
         host: Endpoint,
         client: Endpoint,
     }
 
     impl Loopback {
-        pub(super) async fn bind() -> Result<Self> {
+        async fn bind() -> Result<Self> {
             let endpoint = || {
                 Endpoint::builder(presets::Minimal)
                     .clear_ip_transports()
@@ -334,17 +321,17 @@ mod tests {
         }
 
         #[cfg(target_os = "linux")]
-        pub(super) async fn request(
+        async fn request<P: serde::Serialize>(
             &self,
             ctx: &Context,
             req: Request,
-            sign: impl FnOnce(&[u8; 32]) -> Proof,
+            sign: impl FnOnce(&[u8; 32]) -> P,
         ) -> Result<Vec<String>> {
             // Production spawns the Host handler independently. Keep that
             // large future out of the loopback client's nested join frames.
             let server = Box::pin(async {
                 let incoming = self.host.accept().await.context("listener closed")?;
-                handle(incoming, ctx, &github::Verifier::default()).await
+                handle(incoming, ctx).await
             });
             let caller = async {
                 let connection = self.connect().await?;
@@ -376,12 +363,8 @@ mod tests {
         }
     }
 
-    fn controller(key: &SecretKey) -> impl Fn(&[u8; 32]) -> Proof {
-        move |binding| Proof::Controller(key.public(), key.sign(binding))
-    }
-
     #[cfg(target_os = "linux")]
-    pub(super) fn assert_denied(reply: Result<Vec<String>>) {
+    fn assert_denied(reply: Result<Vec<String>>) {
         assert_eq!(
             reply.unwrap_err().to_string(),
             "control request denied; check credentials and permissions"
@@ -390,46 +373,23 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn scoped_reader_only_sees_its_service() -> Result<()> {
+    async fn legacy_controller_proof_cannot_deploy() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let mut ctx = crate::agent::test_context(tmp.path())?;
-        let reader = SecretKey::generate();
-        ctx.policy.controllers.push(auth::Grant {
-            id: reader.public().to_string(),
-            scopes: vec!["read".into()],
-            service: Some("api".into()),
-            wire: None,
-            expires: None,
-        });
-        let manifest = serde_json::json!({
-            "base": ctx.base,
-            "hosts": {"edge": {}},
-            "services": {
-                "api": {"hosts": ["edge"], "artifact": "api"},
-                "db": {"hosts": ["edge"], "artifact": "db"}
-            }
-        });
-        std::fs::write(
-            ctx.root.join("manifest.json"),
-            serde_json::to_vec(&manifest)?,
-        )?;
-
+        let ctx = crate::agent::test_context(tmp.path())?;
+        let key = SecretKey::generate();
+        add_key(&ctx, "ci", key.public())?;
         let net = Loopback::bind().await?;
-        let call = |req| net.request(&ctx, req, controller(&reader));
-        assert_eq!(
-            call(Request::Status(Some("api".into()))).await?,
-            [
-                format!("Host edge online; Base {}", ctx.base),
-                "api not deployed".into()
-            ]
-        );
-        assert_denied(call(Request::Status(None)).await);
-        assert_denied(call(Request::Status(Some("db".into()))).await);
+        let req = Request::Deploy {
+            service: "api".into(),
+            version: "v1".into(),
+            local: false,
+        };
         assert_denied(
-            call(Request::Exec {
-                service: "api".into(),
-                argv: vec!["id".into()],
-            })
+            net.request(
+                &ctx,
+                req,
+                |binding| serde_json::json!({"Controller": [key.public(), key.sign(binding)]}),
+            )
             .await,
         );
         Ok(())
@@ -437,68 +397,165 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn lock_mutations_require_a_fresh_admin_proof() -> Result<()> {
+    async fn deploy_key_can_operate_but_cannot_manage_keys() -> Result<()> {
+        use crate::rpc::LeaseAction;
+
         let tmp = tempfile::tempdir()?;
-        let mut ctx = crate::agent::test_context(tmp.path())?;
-        let admin = SecretKey::generate();
-        let reader = SecretKey::generate();
-        ctx.policy = admin_policy(&admin.public().to_string());
-        ctx.policy.controllers.push(auth::Grant {
-            id: reader.public().to_string(),
-            scopes: vec!["read".into()],
-            service: None,
-            wire: None,
-            expires: None,
-        });
-
-        // Both actors use the same transport identity, but each request has its own TLS session.
+        let ctx = crate::agent::test_context(tmp.path())?;
+        let key = SecretKey::generate();
+        let replacement = SecretKey::generate().public();
         let net = Loopback::bind().await?;
-        let read = |req| net.request(&ctx, req, controller(&reader));
-        let lock = |acquire| Request::Lock(Some(acquire));
-        assert_denied(read(lock(true)).await);
-        assert_eq!(read(Request::Lock(None)).await?, ["unlocked"]);
+        let sign = |binding: &[u8; 32]| Proof::create(&key, binding);
+        let read = || Request::Lock(None);
+        assert_denied(net.request(&ctx, read(), sign).await);
+        add_key(&ctx, "automation", key.public())?;
 
-        let sign = controller(&admin);
-        let mut previous = [0; 32];
-        net.request(&ctx, lock(true), |binding| {
-            previous = *binding;
-            sign(binding)
-        })
-        .await?;
-        assert_denied(read(lock(false)).await);
-        assert_eq!(read(Request::Lock(None)).await?, ["locked (manual)"]);
-        let error = net.request(&ctx, lock(true), &sign).await.unwrap_err();
-        assert_eq!(error.to_string(), "already locked");
+        net.request(&ctx, Request::Lock(Some(true)), sign).await?;
+        assert_eq!(net.request(&ctx, read(), sign).await?, ["locked (manual)"]);
+        let deploy = Request::Deploy {
+            service: "api".into(),
+            version: "v1".into(),
+            local: true,
+        };
+        assert_eq!(
+            net.request(&ctx, deploy, sign)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Deploy lock is held"
+        );
+        let exec = Request::Exec {
+            service: "api".into(),
+            argv: vec![],
+        };
+        assert_eq!(
+            net.request(&ctx, exec, sign).await.unwrap_err().to_string(),
+            "command required"
+        );
+        let join = Request::WireJoin {
+            base: "different-base".into(),
+            wire: "default".into(),
+            gateway: crate::wire::join::wire_public_key(&ctx)?,
+            subject: replacement,
+        };
+        assert_eq!(
+            net.request(&ctx, join, sign).await.unwrap_err().to_string(),
+            "wrong Base for this Wire gateway"
+        );
 
-        net.request(&ctx, lock(false), &sign).await?;
-        assert_denied(net.request(&ctx, lock(true), |_| sign(&previous)).await);
-        assert_eq!(read(Request::Lock(None)).await?, ["unlocked"]);
-        let audit = read(Request::Audit).await?;
+        let enroll = Request::AddDeployKey {
+            name: "other".into(),
+            key: replacement,
+        };
+        for req in [
+            Request::DeployKeys,
+            Request::RemoveDeployKey {
+                name: "automation".into(),
+                expected: None,
+            },
+            Request::Locked {
+                owner: [1; 16],
+                request: Box::new(enroll.clone()),
+            },
+            enroll,
+        ] {
+            assert_denied(net.request(&ctx, req, sign).await);
+        }
+        assert_eq!(
+            keys(&ctx)?,
+            std::collections::BTreeMap::from([("automation".into(), key.public())])
+        );
+        net.request(&ctx, Request::Lock(Some(false)), sign).await?;
+        let audit = net.request(&ctx, Request::Audit, sign).await?;
         assert_eq!(audit.len(), 2);
         assert!(audit[0].ends_with(" edge lock acquired"));
         assert!(audit[1].ends_with(" edge lock released"));
+
+        // Valid Locked operations still reach the Release validator.
+        let manifest = serde_json::json!({
+            "base": ctx.base, "hosts": {"edge": {}},
+            "services": {"api": {"hosts": ["edge"], "artifact": "api"}}
+        });
+        std::fs::write(
+            ctx.root.join("manifest.json"),
+            serde_json::to_vec(&manifest)?,
+        )?;
+        let owner = [1; 16];
+        let lease = |action| Request::DeployLock {
+            action,
+            owner,
+            service: Some("api".into()),
+        };
+        net.request(&ctx, lease(LeaseAction::Acquire), sign).await?;
+        let locked = Request::Locked {
+            owner,
+            request: Box::new(Request::Deploy {
+                service: "api".into(),
+                version: "invalid tag".into(),
+                local: false,
+            }),
+        };
+        let error = net.request(&ctx, locked, sign).await.unwrap_err();
+        assert!(error.to_string().contains("valid Release tag"));
+        net.request(&ctx, lease(LeaseAction::Release), sign).await?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn deploy_key_approval_is_per_host_revocable_and_bound_to_each_connection() -> Result<()>
+    {
+        let first = tempfile::tempdir()?;
+        let first_ctx = crate::agent::test_context(first.path())?;
+        let first_host = Loopback::bind().await?;
+        let second = tempfile::tempdir()?;
+        let second_ctx = crate::agent::test_context(second.path())?;
+        let second_host = Loopback::bind().await?;
+        let key = SecretKey::generate();
+        let sign = |binding: &[u8; 32]| Proof::create(&key, binding);
+        let read = || Request::Lock(None);
+        add_key(&first_ctx, "ci", key.public())?;
+
+        let mut previous = [0; 32];
+        assert_eq!(
+            first_host
+                .request(&first_ctx, read(), |binding| {
+                    previous = *binding;
+                    sign(binding)
+                })
+                .await?,
+            ["unlocked"]
+        );
+        assert_denied(second_host.request(&second_ctx, read(), sign).await);
+        add_key(&second_ctx, "ci", key.public())?;
+        assert_denied(
+            first_host
+                .request(&first_ctx, read(), |_| sign(&previous))
+                .await,
+        );
+        assert_denied(
+            second_host
+                .request(&second_ctx, read(), |_| sign(&previous))
+                .await,
+        );
+
+        remove_key(&first_ctx, "ci")?;
+        assert_denied(first_host.request(&first_ctx, read(), sign).await);
+        assert_eq!(
+            second_host.request(&second_ctx, read(), sign).await?,
+            ["unlocked"]
+        );
         Ok(())
     }
 
     #[tokio::test]
-    async fn quic_proof_and_output_arrive_before_terminal_error() -> Result<()> {
+    async fn quic_output_arrives_before_terminal_error() -> Result<()> {
         let net = Loopback::bind().await?;
-        let key = SecretKey::generate();
-        let policy = admin_policy(&key.public().to_string());
         let seen = tokio::sync::Notify::new();
         let server = async {
             let connection = net.host.accept().await.context("listener closed")?.await?;
             let (mut send, mut recv) = connection.accept_bi().await?;
-            let proof: Proof = serde_json::from_slice(&recv.read_to_end(MAX_REQUEST).await?)?;
-            proof
-                .authorize(
-                    &policy,
-                    "base",
-                    ("read", None),
-                    &channel(&connection)?,
-                    &github::Verifier::default(),
-                )
-                .await?;
+            recv.read_to_end(MAX_REQUEST).await?;
             send_text(&mut send, OUTPUT, "first\nsecond".into()).await?;
             seen.notified().await;
             send_text(&mut send, ERROR, "exited 1".into()).await?;
@@ -508,9 +565,8 @@ mod tests {
         };
         let caller = async {
             let connection = net.connect().await?;
-            let proof = controller(&key)(&channel(&connection)?);
             let (mut send, mut recv) = connection.open_bi().await?;
-            send.write_all(&serde_json::to_vec(&proof)?).await?;
+            send.write_all(b"request").await?;
             send.finish()?;
             let error = receive(&mut recv, |text| {
                 assert_eq!(text, "first\nsecond");

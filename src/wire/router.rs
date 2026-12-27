@@ -285,13 +285,10 @@ enum Target {
     Remote(Arc<Peer>),
 }
 
-// Both bridge listeners and authorized laptop streams select the very same
-// placement. `workload` is the Service or accessory key, never its Callsign;
-// an explicit import has no local workload to match a Service-scoped grant.
+// Both bridge listeners and authorized laptop streams select the same placement.
 struct Call {
     key: Arc<str>,
     scope: Arc<str>,
-    workload: Option<Arc<str>>,
     target: Target,
 }
 
@@ -527,7 +524,6 @@ impl Switchboard {
             .map(|i| &i.routes);
         let plan = serde_json::to_vec(&(
             &m.base,
-            &ctx.policy.controllers,
             &m.wire,
             &m.wires,
             &topology,
@@ -634,7 +630,6 @@ impl Switchboard {
             let mut route = Route::default();
             let key: Arc<str> = entry.key().into();
             let scope: Arc<str> = entry.scope.into();
-            let workload: Option<Arc<str>> = entry.workload.map(Into::into);
             let mut register = |host, target| {
                 calls.insert(
                     join::Route {
@@ -644,7 +639,6 @@ impl Switchboard {
                     Arc::new(Call {
                         key: key.clone(),
                         scope: scope.clone(),
-                        workload: workload.clone(),
                         target,
                     }),
                 );

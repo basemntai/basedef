@@ -2,14 +2,15 @@
 
 [Docs](README.md) · [Manifest](manifest.md) · [Access](control-and-ci.md)
 
-The operator runs `basedef` on a workstation or in CI. The same executable runs in **two containers per Base on each enrolled Host**. The agent handles commands, Releases, health checks, secrets and ingress configuration. Switchboard serves private DNS and routes TCP. Keeping Switchboard running lets the agent [upgrade](upgrading.md#upgrade-an-enrolled-host) without dropping Wire connections. There is no leader, central database or container per Callsign.
+The same `basedef` executable runs on the operator's workstation, on CI runners, and in **two containers per Base on each enrolled Host**. The agent handles commands, Releases, health checks, secrets and ingress configuration. Switchboard serves private DNS and routes TCP. Keeping Switchboard running lets the agent [upgrade](upgrading.md#upgrade-an-enrolled-host) without dropping Wire connections. There is no leader, central database or container per Callsign.
 
-Here an HTTPS request reaches the API on Host `api`. The API reads from the `redis` accessory on `db` using its Callsign, `cache`. Solid arrows trace the request and cache lookup. Dashed arrows show how the operator and agents manage the deployment, with one exception: the labeled optional Unix-socket dashed link inside Host `api` is an opt-in request-metadata check from the proxy to the experimental Alderson sidecar, not an admin channel. Arrows between iroh peers show logical connections: with [private iroh](iroh.md#use-your-own-relays) they traverse only the enrolled HTTPS relays, with no public discovery or direct path. Relay TLS trust is separate from the peer pins and grants, which still control access.
+Here an HTTPS request reaches the API on Host `api`. The API reads from the `redis` accessory on `db` using its Callsign, `cache`. Solid arrows show application traffic. Dashed arrows show management paths, except the optional request-metadata check from the proxy to the experimental Alderson sidecar. Arrows between iroh peers show logical connections: with [private iroh](iroh.md#use-your-own-relays) they traverse only the enrolled HTTPS relays, with no public discovery or direct UDP path. Relay TLS trust is separate from basedef's peer pins and authorization.
 
 ```mermaid
 flowchart TD
-  M[Manifest and pins] -.-> CLI[Operator CLI or CI]
-  CLI -.->|Buildx push| REG[Image registries]
+  M[Manifest and pins] -.-> OP[Operator CLI]
+  M -.-> CI[CI CLI with Deploy key]
+  Build[Image builder] -.->|Buildx push| REG[Image registries]
   subgraph H1[Host: api]
     T[Optional cloudflared] -->|loopback| P[Caddy or HAProxy]
     P -.->|Optional Unix socket| AL[Optional Alderson sidecar]
@@ -32,9 +33,11 @@ flowchart TD
   U -->|HTTPS| CF[Cloudflare edge]
   CF -->|Proxied TLS on 443| P
   CF -->|Encrypted Tunnel| T
-  CLI -.->|Deploy and Status| A1
-  CLI -.->|Boot and Status| A2
-  Dev[Joined laptop] -->|Authorized TCP over iroh| B1
+  OP -.->|Docker over SSH| A1
+  OP -.->|Docker over SSH| A2
+  CI -.->|Pinned iroh| A1
+  Dev[Laptop Wire client] -.->|12h lease| A1
+  Dev -->|TCP over iroh| B1
   B1 -->|Encrypted Wire| B2
   D1 -.->|pull| REG
   D2 -.->|pull| REG
@@ -42,7 +45,7 @@ flowchart TD
 
 ## Follow a request
 
-1. **Ingress.** The agent configures Caddy or HAProxy to route a public hostname to ready `api` replicas. The proxy can terminate TLS on Host TCP 443, directly or behind the Cloudflare proxy. Alternatively, Cloudflare terminates TLS at its edge and `cloudflared` opens an outbound encrypted Tunnel, handing HTTP to the proxy over shared loopback. With the Tunnel, the proxy publishes no Host port. Omit [ingress](ingress.md) for a private Base. When `ingress.alderson` is enabled (experimental since v0.15.0), the proxy makes separate `GET` checks over `/basedef-inspect/check.sock` to a local sidecar for configured routes. Only method, path without query string, configured route hostname and normalized trusted client IP cross that socket. The check does not rewrite the application request. `shadow` (default) never blocks or waits on inference; `enforce` denies only on a sidecar 403 and fails open on timeout, overload or unavailability. See the [Alderson sidecar guide](ingress.md#experimental-alderson).
+1. **Ingress.** The agent configures Caddy or HAProxy to route a public hostname to ready `api` replicas. The proxy can terminate TLS on Host TCP 443, directly or behind the Cloudflare proxy. Alternatively, Cloudflare terminates TLS at its edge and `cloudflared` opens an outbound encrypted Tunnel, handing HTTP to the proxy over shared loopback. With the Tunnel, the proxy publishes no Host port. Omit [ingress](ingress.md) for a private Base. When `ingress.alderson` is enabled (experimental), the proxy makes separate `GET` checks over `/basedef-inspect/check.sock` to a local sidecar for configured routes. Only method, path without query string, configured route hostname and normalized trusted client IP cross that socket. The check does not rewrite the application request. `shadow` (default) never blocks or waits on inference; `enforce` denies only on a sidecar 403 and fails open on timeout, overload or unavailability. See the [Alderson sidecar guide](ingress.md#experimental-alderson).
 2. **DNS.** The API connects to `redis://cache.wire:6379`. Docker's embedded resolver forwards the lookup to Switchboard on `api`. `switchboard.wire` is that local DNS server (UDP and TCP 53), not an administrative endpoint. The answer directs the API's TCP connection to a local Switchboard listener.
 3. **Routing.** Switchboard uses the applied Manifest and public peer pins to choose a placement. Only `db` hosts `redis`, so Switchboard opens an encrypted [Wire](networking.md) stream to its pinned peer on `db`. That Switchboard connects to a healthy local Redis container on port 6379. Neither Host publishes the database port.
 
@@ -55,7 +58,7 @@ Only managed Services and accessories with both an explicit Callsign and a TCP p
 
 A [dedicated upstream proxy](load-balancers.md#haproxy-in-upstream-only-mode) instead runs on a Host without any workload containers. The proxy balances across per-Host listeners in its local Switchboard; each remote Switchboard selects a healthy replica. [Managed public DNS](cloudflare.md#manage-public-dns-automatically) points to the ingress Host, never the API replicas or the SSH destination.
 
-[Developer sessions](wire-join.md) connect to a pinned Switchboard over iroh. Each authorized TCP name gets a machine-wide loopback listener on the laptop. These sessions do not advertise a new Host, publish a Callsign or grant access to the Docker socket.
+For either kind of [laptop join](wire-join.md), the CLI obtains a 12-hour Wire lease through the normal operator or Deploy-key control path to a pinned gateway Host. The worker then connects to that Host's Switchboard over iroh with only that lease. Each TCP Callsign on the selected Wire, including approved imports, gets a machine-wide loopback listener on the laptop. The lease does not advertise a new Host, publish a Callsign or grant access to the Docker socket.
 
 ## Named Wires and separate Bases
 
@@ -75,7 +78,7 @@ flowchart TD
   Local -->|db.africa.wire via pinned iroh| Remote
 ```
 
-Within a Base, `wire.transport` selects iroh, WireGuard or Tailscale. Across Bases, the two Switchboards authenticate with **Wire public keys**, not controller keys, deploy tokens or shared credentials. Imports declare the name and port. Exports grant a specific peer access to a local Callsign on that Wire. An import cannot be exported again. A missing membership, wrong pin, wrong port or absent grant cannot select another database. See [Wire configuration and examples](networking.md).
+Within a Base, `wire.transport` selects iroh, WireGuard or Tailscale. Across Bases, the two Switchboards authenticate with **Wire public keys**, not SSH credentials or Deploy credentials. Imports declare the name and port. Exports grant a specific peer access to a local Callsign on that Wire. An import cannot be exported again. A missing membership, wrong pin, wrong port or absent export cannot select another database. See [Wire configuration and examples](networking.md).
 
 ## From enrollment to a Release
 
@@ -84,7 +87,7 @@ Within a Base, `wire.transport` selects iroh, WireGuard or Tailscale. Across Bas
 3. **Build and deploy.** In this example `basedef accessory boot redis` starts a prebuilt image on `db`. `basedef deploy api --skip-apply` reuses the configuration from step 2 and uses Buildx to push the API image, then requests a Release on `api`. The agent uses the Docker Unix socket to pull the image and start replicas with the **already approved** configuration. Without `--skip-apply`, an operator `deploy` performs step 2 automatically first. The Deploy RPC itself still carries no replacement configuration.
 4. **Check health.** The agent checks container state, image health checks and configured TCP or HTTP readiness before switching Service traffic. It keeps probing live replicas. `basedef status api` reports the Release and ready versus desired replicas. Check the actual HTTPS and cache paths too: a DNS answer or healthy connector alone does not prove the request works.
 
-[Control](control-and-ci.md) carries commands and Status, not application traffic. Local Docker and Docker over SSH (including over Tailscale) give administrative access. With iroh the operator verifies the pinned control endpoint and the agent checks a controller proof, scoped Deploy token or GitHub OIDC grant. Deploy-only credentials cannot read Status. Registry push and pull credentials are separate from these grants.
+[Control](control-and-ci.md) carries commands, not application traffic. Operators use Docker over SSH or the Docker CLI's current context for `address: local`. A trusted runner can use the same path or authenticate over pinned iroh with a Deploy key. Both authorize the agent's operations, including Apply, logs and exec; enrollment, upgrades and Deploy-key management require the Docker path. The agent does not enroll human users. Registry push and pull use separate credentials.
 
 ## What runs on the Host
 
@@ -108,8 +111,7 @@ docker inspect -f '{{.Name}} {{.Config.Cmd}} {{.HostConfig.RestartPolicy.Name}}'
 | --- | --- |
 | `basedef/basedef.yml`, destination overlays | Application repository. These are desired state, not the live Release history. |
 | `basedef/<base>.pins.yml` | Public Host control and Wire keys. Review identity changes like SSH host-key changes. |
-| `$HOME/.basedef/controller.key` or `%USERPROFILE%\.basedef\controller.key` on Windows | Private operator identity. Never share or commit it. |
-| `bd-<base>-state` | Private volume shared by the agent and Switchboard at `/state`. Includes enrollment policy and relay settings, Host keys, approved Manifest, optional plaintext dotenv snapshot, Release journals, locks, audit, agent ACME state and optional Deadbolt unlock key. |
+| `bd-<base>-state` | Private volume shared by the agent and Switchboard at `/state`. Includes enrolled relay settings, private Host keys, trusted Deploy public keys, approved Manifest, optional plaintext dotenv snapshot, Release journals, locks, audit, agent ACME state and optional Deadbolt unlock key. |
 | Service and accessory containers | Labeled by Base, Host, component, workload, Callsign and Release. Stopped retained containers keep image IDs available for rollback. |
 | Application volumes and binds | Defined by the operator. The same name on two Hosts is **not** replicated storage. |
 | Per-Release secret volumes | Read-only in workloads; removed when that Release is discarded. |
@@ -118,7 +120,7 @@ docker inspect -f '{{.Name}} {{.Config.Cmd}} {{.HostConfig.RestartPolicy.Name}}'
 ## Restarts and outages
 
 - **Unhealthy running container.** The agent removes unhealthy targets, times each failing Service replica independently and applies the [installed recovery policy](health.md). No separate watchdog container or central coordinator is required. Accessories are monitored only.
-- **Agent upgrade.** With a separate Switchboard, `host upgrade` swaps only the agent. Control may briefly disconnect; established Wire streams, new lookups and connections, workloads and public proxies stay live. [Migrating a combined agent or replacing Switchboard](upgrading.md#upgrade-an-enrolled-host) requires a maintenance window.
+- **Agent upgrade.** With a separate Switchboard, `host upgrade` swaps only the agent. Control may briefly disconnect; established Wire streams, new lookups and connections, workloads and public proxies stay live. [Replacing Switchboard](upgrading.md#upgrade-an-enrolled-host) requires a maintenance window.
 - **Local restart.** Docker's `unless-stopped` policy restarts the agent, Switchboard and running workloads **once the Engine starts**. Socket activation alone can leave everything offline after a reboot. Check [Docker startup at boot](getting-started.md#prepare-a-remote-host). Switchboard restores routes from local state. Back up that state separately from application data. Never clone a live Host identity.
 - **Interrupted Wire.** A new iroh route can reconnect before forwarding application data. A broken TCP stream cannot resume on another connection. Discard stale pooled connections and [check transaction outcomes](networking.md#postgresql-over-tcp) before retrying writes.
 - **Lost Host.** Surviving Switchboards keep routing independently. A nearest-name call can use another healthy placement if one already exists. In the example, losing Host `db` leaves the API without its cache. No agent provisions a replacement Host, migrates workloads or copies volumes. Plan [placement and data recovery](operations.md#move-or-retire-a-workload) and external ingress failover separately.
@@ -128,7 +130,7 @@ docker inspect -f '{{.Name}} {{.Config.Cmd}} {{.HostConfig.RestartPolicy.Name}}'
 
 - Treat both the agent and Switchboard, the enrollment account and anyone with Docker socket access as Host administrators. Never publish the Engine socket or mount it in an application. Review mounts, images, aliases, build context and executable hooks before trusting a Manifest.
 - Use separate Bases, credentials and volumes for different trust domains. Wire membership limits paths through Switchboard, not direct IP access between containers on the same Docker bridge. A Base is not a tenant isolation boundary against a Host administrator. Authenticate databases and internal APIs even on an encrypted Wire.
-- Limit controller grants, protect the registry and require approval on production CI environments. Someone who can choose running code may read all secrets available to that code.
+- Treat SSH/Docker access and Deploy keys as Host-admin access. Register keys only on the intended Hosts, protect the registry and require approval for production. Someone who can choose running code may read all secrets available to that code.
 - Do not treat the optional Alderson sidecar as authentication, authorization or a full WAF. It sees only path and metadata (no query strings, headers, cookies or bodies), fails open in `enforce` on timeout, overload or outage, and does not scan Wire traffic or Cloudflare cached responses. Run only digest-pinned images you packaged and trust from a trusted registry, and monitor proxy and `ingress logs --alderson` output for fail-open reasons.
 - Keep real secrets out of Git, build contexts, `env.clear`, logs and command-line arguments. Protect private volumes and backups. Revoke compromised credentials at their issuer; deleting a container cannot revoke a leaked token.
 - Decide inbound firewall rules separately for IPv4 and IPv6. Review Docker-published ports and cloud security groups. basedef does not close unrelated listeners or manage your firewall.

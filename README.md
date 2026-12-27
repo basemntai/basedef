@@ -44,13 +44,11 @@ basedef --version
 
 The [shell](install.sh) and [PowerShell](install.ps1) installers fetch the latest stable [GitHub Release](https://github.com/kush-js/basedef/releases/latest), verify the archive's SHA-256 and check the binary's version. Neither needs administrator privileges nor starts a daemon. [Pin a version](docs/getting-started.md#install-basedef) or [build from source](docs/getting-started.md#build-the-cli).
 
-The same release publishes a [multi-architecture agent](https://github.com/kush-js/basedef/pkgs/container/basedef) for Linux AMD64 and ARM64. Bootstrap pulls the tag matching your CLI, not `latest`. For a registry-free agent install, use `basedef host bootstrap --offline`. The macOS and Windows executables include both Linux architectures. No separate agent download, WSL or Linux CLI installation is required. To update an enrolled Host without changing its policy or environment, [upgrade one Host at a time](docs/upgrading.md#upgrade-an-enrolled-host) with `basedef --host api host upgrade`.
+The same release publishes a [multi-architecture agent](https://github.com/kush-js/basedef/pkgs/container/basedef) for Linux AMD64 and ARM64. Bootstrap pulls the tag matching your CLI, not `latest`. For a registry-free agent install, use `basedef host bootstrap --offline`. The macOS and Windows executables include both Linux architectures. No separate agent download, WSL or Linux CLI installation is required. For a routine binary-only update, [upgrade one Host at a time](docs/upgrading.md#upgrade-an-enrolled-host) with `basedef --host api host upgrade`.
 
-**Update the CLI:** `basedef upgrade --check` previews the target. `basedef upgrade` [updates the local executable](docs/upgrading.md#update-the-local-cli), not your Hosts. On v0.13.0 or earlier, rerun the installer once to get [v0.13.1](https://github.com/kush-js/basedef/releases/tag/v0.13.1) or later.
+**Update the CLI:** `basedef upgrade --check` previews the target. `basedef upgrade` [updates the local executable](docs/upgrading.md#update-the-local-cli), not your Hosts.
 
-**[Join a Wire from a laptop](docs/wire-join.md).** Use the same private database names and ports as your containers, temporarily or across restarts. Existing Bases need a [compatible Switchboard](docs/upgrading.md#from-v012x-to-v0131) on the gateway.
-
-**Upgrading from v0.2.x?** [Move your project files](docs/project-layout.md#migrate-an-existing-project) before using the new CLI. Installing it leaves existing Host agents untouched. Follow the [upgrade guide](docs/getting-started.md#change-or-upgrade) to update agents without losing their identities.
+**[Join a Wire from a laptop](docs/wire-join.md).** Use the same private database names and ports as your containers.
 
 ### 2. Run a private web server
 
@@ -93,7 +91,7 @@ You should see `web.wire:80`, the nginx welcome page and the request in the logs
 
 [Clean up the demo](docs/getting-started.md#clean-up-the-local-demo) before reusing the `demo` Base.
 
-Next, [build a local image, fail a readiness check and roll back](https://basedef.sh/docs/first-deploy/), or [connect three Hosts](https://basedef.sh/docs/multi-host/) using only public images. Coming from Kamal? [Translate your configuration and plan the cutover](https://basedef.sh/docs/kamal/).
+Next, [build a local image, fail a readiness check and roll back](https://basedef.sh/docs/first-deploy/), or [connect three Hosts](https://basedef.sh/docs/multi-host/) using only public images.
 
 ## One private network, three Hosts
 
@@ -111,7 +109,7 @@ flowchart LR
 - **Callsigns are opt-in.** Only workloads with an explicit `callsign` and `port` receive private TCP connections. `cache.wire` tries the nearest healthy placement. `cache.db.wire` stays on the `db` Host. A caller doesn't need its own Callsign.
 - **Switchboard** runs in a stable container next to the agent. It keeps private DNS and existing TCP sessions alive across agent swaps; there is no container per name or central routing server. Inspect it with `basedef switchboard routes`.
 - **Named Wires** let a workload join multiple networks, such as `asia` and `africa`. `cache.asia.wire` and `cache.africa.wire` can refer to different Services. For separate Bases, explicitly import and export Callsigns using pinned iroh peers. See [private networking](docs/networking.md).
-- **Ingress** is optional. Caddy (default) and HAProxy both support Let's Encrypt and supplied certificates. Behind the Cloudflare proxy, use DNS-01 and Full (strict) on TCP 443. For no inbound application ports, use [Cloudflare Tunnel](docs/ingress.md#cloudflare-tunnel) instead. Since v0.15.0, the [experimental Alderson sidecar](docs/ingress.md#experimental-alderson) can inspect request paths and metadata. It is off by default, is not an auth boundary and fails open in `enforce`.
+- **Ingress** is optional. Caddy (default) and HAProxy both support Let's Encrypt and supplied certificates. Behind the Cloudflare proxy, use DNS-01 and Full (strict) on TCP 443. For no inbound application ports, use [Cloudflare Tunnel](docs/ingress.md#cloudflare-tunnel) instead. The [experimental Alderson sidecar](docs/ingress.md#experimental-alderson) can inspect request paths and metadata. It is off by default, is not an auth boundary and fails open in `enforce`.
 
 [Walk through the example](docs/examples.md#connect-three-hosts) · [Production overlay](docs/examples/basedef.prod.yml) · [Architecture and trust boundaries](docs/architecture.md)
 
@@ -119,11 +117,11 @@ flowchart LR
 
 Put `hosts: [api-1, api-2]` on the `api` Service and set its `callsign`, `port` and HTTP health path. Set `ingress.hosts: [front]`, `proxy: haproxy` and `upstream_only: true`. One `basedef deploy api` updates both backend Hosts. The front Host runs the agent, Switchboard and HAProxy, with no application containers. It terminates TLS on TCP 443 and sends requests to healthy backends over iroh. Optional managed Alderson inspection can also run on `front` while it still runs no application containers (network `none`, no host ports, path and metadata only). [Three-Host recipe](docs/load-balancers.md#haproxy-in-upstream-only-mode) · [Download the Manifest](docs/examples/upstream.yml)
 
-Keep Tailscale SSH for [bootstrap](docs/control-and-ci.md#bootstrap-with-tailscale-then-deploy-over-iroh). Public DNS stays manual by default. With `ingress.tls.cloudflare.manage_dns: true`, the ingress agent maintains its own A/AAAA records using the public egress IPv4 or explicit `hosts.front.public_ips`. [Review ownership and NAT limits](docs/cloudflare.md#manage-public-dns-automatically) before enabling it.
+Use your existing [private SSH and Docker access](docs/access-policy.md) for bootstrap and ongoing operations. Public DNS stays manual by default. With `ingress.tls.cloudflare.manage_dns: true`, the ingress agent maintains its own A/AAAA records using the public egress IPv4 or explicit `hosts.front.public_ips`. [Review ownership and NAT limits](docs/cloudflare.md#manage-public-dns-automatically) before enabling it.
 
 ## Use a Wire from your laptop
 
-With a [Wire grant](docs/wire-join.md#give-a-developer-access) and verified pins, run `basedef wire join` in the project. While it runs, use `redis-cli -h cache.wire -p 6379 PING` from another terminal, with the same authentication as any other client. Ctrl-C leaves. For a persistent connection:
+With authorized Docker access (over SSH for a remote Host) or a Deploy key, and verified pins for a selected gateway, run [`basedef wire join`](docs/wire-join.md) in the project. While it runs, use `redis-cli -h cache.wire -p 6379 PING` from another terminal, with the same authentication as any other client. Ctrl-C leaves. For a persistent connection:
 
 ```sh
 basedef wire join --persist
@@ -131,7 +129,7 @@ basedef wire status
 basedef wire leave
 ```
 
-This uses iroh and machine-wide loopback mappings, and needs local administrator approval. It doesn't join a WireGuard or Tailscale network, expose your computer to inbound Wire traffic or publish the database on a Host.
+Both modes get a Wire-only credential for **12 hours** and then use pinned iroh for the selected Wire's TCP Callsigns, including imports. Temporary sessions end at expiry. Persistent sessions reconnect across interruptions or restarts only within the lease. Rerun `basedef wire join --persist` as the developer with authorized gateway access to renew; this restarts the worker and interrupts existing connections. Both modes use machine-wide loopback mappings and need local administrator approval. This is not a general VPN: it doesn't join a WireGuard or Tailscale network, expose your computer to inbound Wire traffic or publish the database on a Host.
 
 ## Deploy your own application
 
@@ -148,11 +146,11 @@ basedef manifest check
 basedef --host dev host setup --yes
 ```
 
-Review and commit the public pins in `basedef/<base>.pins.yml`. Keep your controller key and secrets private. Docker Engine and containerd run on the Host; the basedef agent stays in Docker.
+Review and commit the public pins in `basedef/<base>.pins.yml`. Only publish the pins, not SSH credentials, Deploy keys or secrets. Operators use the Host's SSH `address` and existing Docker access, or the current Docker context for `address: local`. Docker Engine and containerd run on the Host; the basedef agent stays in Docker.
 
 **Optional [private SSH bootstrap](docs/opkssh.md):** `basedef --host dev host access` installs opkssh and Pigeons through a trusted existing SSH connection. For a new Linux VPS, `basedef --host dev host cloud-init` writes first-boot user data instead. Both use your own restricted OIDC provider and native OpenSSH. These opt-in Host services run independently of Docker. Add `--opkssh` to `host setup` or `host bootstrap` to enroll through the verified route.
 
-Review the **whole** Manifest before deploying. `basedef deploy api` automatically reserves its target Hosts against overlapping Deploys. By default it runs `manifest apply` once on all selected Hosts, then releases only `api`. That first step can change networking, public routes and dotenv values. Narrow both steps with `--host`, `--site` or `--tag`. Deploy tokens and GitHub OIDC automatically use installed settings instead.
+Review the **whole** Manifest before deploying. `basedef deploy api` automatically reserves its target Hosts against overlapping Deploys. By default it runs `manifest apply` once on all selected Hosts, then releases only `api`. That first step can change networking, public routes and dotenv values. Narrow both steps with `--host`, `--site` or `--tag`. A [CI Deploy key](docs/ci-recipes.md) uses the same operations over pinned iroh, without SSH. It is root-equivalent on the Hosts that accept it. Use `--skip-apply` for an image-only Deploy; the flag doesn't reduce the key's authority.
 
 Choose a deployment path:
 
@@ -191,7 +189,7 @@ basedef --jsonl logs api --follow --lines 20
 
 ## Secrets
 
-Like Kamal, basedef reads named secrets from a dotenv file by default. Put `DATABASE_URL` in the private `basedef/secrets` file created by `basedef init`, then list it under your Service's `env.secret: [DATABASE_URL]`. With `-d prod`, use `basedef/secrets.prod` instead. Both read `basedef/secrets-common` first. **Deadbolt and 1Password are opt-in.** [How to apply and rotate secrets](docs/secrets.md).
+basedef reads named secrets from a dotenv file by default. Put `DATABASE_URL` in the private `basedef/secrets` file created by `basedef init`, then list it under your Service's `env.secret: [DATABASE_URL]`. With `-d prod`, use `basedef/secrets.prod` instead. Both read `basedef/secrets-common` first. **Deadbolt and 1Password are opt-in.** [How to apply and rotate secrets](docs/secrets.md).
 
 ## Logs
 
@@ -217,7 +215,7 @@ Use your own OTLP/HTTP endpoint and store the complete header value in `basedef/
 | Build and deploy | [Buildx](docs/builders.md) · [Registries](docs/registry.md) · [Hooks](docs/hooks.md) · [Canaries](docs/rollout.md) |
 | Connect private Services | [Callsigns](docs/networking.md) · [iroh](docs/iroh.md) · [Private iroh relays](docs/iroh.md#use-your-own-relays) · [WireGuard](docs/wireguard.md) · [Tailscale and Headscale](docs/tailscale.md) |
 | Expose a public endpoint | [Certificates](docs/certificates.md) · [Cloudflare](docs/cloudflare.md) · [Load balancing](docs/load-balancers.md) |
-| Deploy from CI without storing SSH keys | [Controller grants](docs/access-policy.md) · [GitHub OIDC and Deploy tokens](docs/ci-recipes.md) |
+| Set up operator access and CI | [Operator access](docs/access-policy.md) · [Deploy keys and private SSH workflows](docs/ci-recipes.md) |
 | Supply runtime credentials | [Environment and files](docs/environment.md) · [Set up Deadbolt](docs/deadbolt.md) · [1Password Connect](docs/secret-providers.md#use-1password-connect-instead) |
 | Diagnose a failure or roll back | [CLI](docs/commands.md) · [Logs and exec](docs/logging.md) · [Troubleshooting](docs/troubleshooting.md) · [Recovery](docs/recovery.md) |
 | Build, test or contribute | [Development](docs/development.md) · [All documentation](docs/README.md) |

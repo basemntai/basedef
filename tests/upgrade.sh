@@ -155,12 +155,9 @@ accessories:
 EOF
 
 # Valid but unrelated public keys isolate a missing agent from missing pins.
-bd auth id
-other=$(<output)
-mv .basedef other-controller
-bd auth id
-admin=$(<output)
-printf 'dev:\n  endpoint: %s\n  wire: %s\n' "$admin" "$other" >"$pins"
+other=fcebbbc343846bd1cc4d524319a219b13054ac6862265afc2aed66c13458d2c8
+unrelated=f4c2b4f7aa9ea132ca0ac5ec52a6d62a0e5dbc93424fc4ca29f22f27e83a3a70
+printf 'dev:\n  endpoint: %s\n  wire: %s\n' "$unrelated" "$other" >"$pins"
 bd manifest check
 reject upgrade
 [[ -z $(docker ps -aq --filter "name=^/$agent$") ]]
@@ -183,7 +180,8 @@ api=$(workload_record api)
 cache=$(workload_record cache)
 docker cp "$agent:/state/host.json" host.json
 docker cp "$agent:/state/manifest.json" manifest.json
-grep -Fq "$admin" host.json
+[[ ! -e .basedef && $(jq 'has("policy")' host.json) == false ]]
+"${isolated[@]}" "$bin" deploy-key create pipeline >/dev/null
 continuity "$original"
 
 # Each pin is syntactically valid. Neither mismatch may even restart the agent.
@@ -202,15 +200,13 @@ chmod +x broken/basedef
 reject upgrade "BASEDEF_AGENT_BINARY=$work/broken/basedef"
 continuity "$original"
 
-# Docker access is sufficient to upgrade, not a request to admit this new
-# operator or apply the local policy edits to the running Base.
-mv other-controller/controller.key .basedef/controller.key
-cat >>basedef/basedef.yml <<EOF
-control:
-  policy:
-    controllers: [{id: '$other', scopes: [read]}]
-EOF
+# A second workstation only needs Docker access and the reviewed project.
+mkdir new-laptop
+isolated+=("HOME=$work/new-laptop")
 live_upgrade
+bd deploy-key list
+grep -Fq '[dev] pipeline ' output
+[[ ! -e new-laptop/.basedef ]]
 read -r old_id old_image _ <<<"$original"
 upgraded=$(container_record "$agent")
 read -r id image _ <<<"$upgraded"

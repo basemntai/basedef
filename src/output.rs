@@ -107,7 +107,7 @@ impl Output {
             workload: Vec::new(),
         };
         for name in [
-            "BASEDEF_DEPLOY_TOKEN",
+            "BASEDEF_DEPLOY_KEY",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
             "GITHUB_TOKEN",
             "CI_JOB_TOKEN",
@@ -414,6 +414,8 @@ pub(crate) fn host(name: &str, req: &Request, line: &str) {
 // Only the CLI writes to machine stdout. Set before any intentional stdin
 // pipes (Docker RPC, login and the SSH setup script).
 pub(crate) fn child(cmd: &mut std::process::Command) {
+    // Only the built-in iroh client needs the operator's private key.
+    cmd.env_remove("BASEDEF_DEPLOY_KEY");
     if report::unattended() {
         cmd.stdin(Stdio::null())
             .env("NO_COLOR", "1")

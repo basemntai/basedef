@@ -94,15 +94,15 @@ The API's current entry should now say `api-v43`. Inference should still show `m
 
 ```sh
 # API pipeline, after pushing the API image
-basedef deploy api -P --version "$API_TAG"
+basedef deploy api -P --version "$API_TAG" --skip-apply
 ```
 
 ```sh
 # Inference pipeline, after pushing the inference image
-basedef deploy inference -P --version "$MODEL_TAG"
+basedef deploy inference -P --version "$MODEL_TAG" --skip-apply
 ```
 
-The Deploy jobs don't need the application source directories with `-P`. Set `API_TAG` or `MODEL_TAG` to the published tag, **not** the deployment checkout's Git revision. Give each pipeline a [Service-scoped iroh credential](ci-recipes.md), for example one GitHub OIDC grant with `service: api` and a separate grant with `service: inference`. A Deploy-only grant can't Apply a Manifest or read Status. Use an authorized operator or monitor for verification.
+The Deploy jobs don't need the application source directories with `-P`. Set `API_TAG` or `MODEL_TAG` to the published tag, **not** the deployment checkout's Git revision. If a trusted job uses a [Deploy key](ci-recipes.md), install it only on Hosts that the job may administer. Neither naming a Service nor passing `--skip-apply` limits the key's authority. Separate keys on a shared Host don't isolate the Services from each other's pipelines. Use separate Hosts or an authorized operator if that trust isn't acceptable.
 
 **One Base needs one agreed configuration.** `manifest apply` installs a complete Manifest on each selected Host. It does not merge independent app files on that Host. A partial file can be rejected for omitting an installed workload or leave different Hosts with inconsistent routes. The agent pulls from its **installed** repository on a Deploy. For changes to the repository, Callsigns, membership, settings or secrets, review and apply the full Manifest first. Recreate only containers that need new runtime settings. `--manifest` selects a file and `-d` merges a destination overlay locally; neither creates a new Base by itself.
 

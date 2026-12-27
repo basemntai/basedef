@@ -65,7 +65,7 @@ basedef --host api build pull api --version v42
 
 ## Identify the failing step
 
-The agent deliberately omits registry error bodies. A Docker pull stream can produce only `failed to pull …; check registry credentials, tag and platform`. Use the registry's access records and an authorized reader to narrow it down:
+The agent deliberately omits registry error bodies. A Docker pull stream can produce only `failed to pull …; check registry credentials, tag and platform`. Review the registry's access records and use an existing authorized control path to narrow it down:
 
 ```sh
 docker buildx imagetools inspect registry.example.org/team/api:v42

@@ -29,8 +29,7 @@ use windows_sys::Win32::{
         FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetFileInformationByHandle,
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, OPEN_ALWAYS,
-        SetFileInformationByHandle,
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileInformationByHandle,
     },
     System::{
         SystemServices::{ACCESS_ALLOWED_ACE_TYPE, SECURITY_DESCRIPTOR_REVISION},
@@ -247,25 +246,17 @@ pub(crate) fn private_dir(dir: &Path) -> io::Result<Vec<File>> {
     Ok(parents)
 }
 
-fn create(path: &Path, disposition: u32, flags: u32) -> io::Result<File> {
+fn create(path: &Path, flags: u32) -> io::Result<File> {
     let name = wide(path)?;
-    let (access, share) = if disposition == OPEN_ALWAYS {
-        (
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-        )
-    } else {
-        (GENERIC_READ | GENERIC_WRITE | DELETE, 0)
-    };
     protected(false, |attrs, sid| {
         // Non-inheritable, synchronous handle. File takes ownership on success.
         let raw = unsafe {
             CreateFileW(
                 name.as_ptr(),
-                access,
-                share,
+                GENERIC_READ | GENERIC_WRITE | DELETE,
+                0,
                 attrs,
-                disposition,
+                CREATE_NEW,
                 flags | FILE_FLAG_OPEN_REPARSE_POINT,
                 null_mut(),
             )
@@ -276,8 +267,7 @@ fn create(path: &Path, disposition: u32, flags: u32) -> io::Result<File> {
         let file = unsafe { File::from_raw_handle(raw) };
         if let Err(err) = check_acl(&file, sid) {
             // Do not leave an unprotected template on a volume without ACLs.
-            // Delete only our own newly-created object, never an existing lock.
-            if disposition == CREATE_NEW && flags & FILE_FLAG_DELETE_ON_CLOSE == 0 {
+            if flags & FILE_FLAG_DELETE_ON_CLOSE == 0 {
                 let info = FILE_DISPOSITION_INFO { DeleteFile: true };
                 unsafe {
                     SetFileInformationByHandle(
@@ -295,25 +285,12 @@ fn create(path: &Path, disposition: u32, flags: u32) -> io::Result<File> {
 }
 
 pub(crate) fn private_file(path: &Path) -> io::Result<File> {
-    create(path, CREATE_NEW, 0)
+    create(path, 0)
 }
 
 pub(crate) fn spool(path: &Path) -> io::Result<File> {
     let _parents = private_dir(path.parent().unwrap())?;
-    create(path, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE)
-}
-
-pub(super) fn key_lock(dir: &Path, parents: &[File]) -> io::Result<File> {
-    require_private(parents.last().ok_or(ErrorKind::InvalidInput)?)?;
-    let file = create(&dir.join(".identity.lock"), OPEN_ALWAYS, 0)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || reparse(&meta) || !single_link(&file)? {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            "insecure identity lock",
-        ));
-    }
-    Ok(file)
+    create(path, FILE_FLAG_DELETE_ON_CLOSE)
 }
 
 pub(super) fn replace(tmp: &Path, path: &Path) -> io::Result<()> {

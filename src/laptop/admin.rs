@@ -187,7 +187,7 @@ async fn stop(id: &str, dir: &Path, persistent: bool) -> Result<()> {
     forget(dir, "stop")
 }
 
-async fn persist_session(id: &str, dir: &Path, profile: &Profile) -> Result<View> {
+async fn persist_session(id: &str, dir: &Path, profile: &Profile, refresh: bool) -> Result<View> {
     let binary = executable(dir);
     // Never register a privileged job pointing into a user's writable bin dir.
     let mut copy = state::private_file(&binary)?;
@@ -210,7 +210,10 @@ async fn persist_session(id: &str, dir: &Path, profile: &Profile) -> Result<View
             if let Some(view) = status(dir)? {
                 match view.state.as_str() {
                     "connected" => return Ok(view),
-                    "offline" | "stale" => bail!(
+                    // A previously installed join must still reconnect after
+                    // renewal when the developer's iroh path is temporarily down.
+                    "offline" if refresh => return Ok(view),
+                    "offline" | "stale" | "expired" => bail!(
                         "{}",
                         view.reason
                             .unwrap_or_else(|| "Wire connection failed".into())
@@ -281,6 +284,10 @@ async fn handle(
         }
         Request::Join { profile, .. } => {
             profile.validate()?;
+            ensure!(
+                crate::control::now()? < profile.expires(),
+                "Wire authorization expired; rerun wire join"
+            );
             (&profile.base, &profile.wire)
         }
         Request::Leave { base, wire } => {
@@ -298,10 +305,15 @@ async fn handle(
     private(&dir)?;
     let persistent = dir.join("profile.json").try_exists()?;
     if let Request::Join { profile, persist } = request {
-        ensure!(
-            !persistent,
-            "Wire already persisted; run basedef wire status or wire leave"
-        );
+        if persistent {
+            ensure!(
+                persist,
+                "use wire join --persist to refresh or wire leave to remove this join"
+            );
+            // Freshly authorized before elevation. The stop marker also wakes
+            // an expired worker so renewal does not require a separate leave.
+            stop(&id, &dir, true).await?;
+        }
         let running = run_lock(&dir)?.context("Wire already joined on this computer")?;
         forget(&dir, "status.json")?;
         forget(&dir, "stop")?;
@@ -315,7 +327,7 @@ async fn handle(
                 "existing Wire worker; inspect the previous session before joining"
             );
             drop(running);
-            let connected = match persist_session(&id, &dir, &profile).await {
+            let connected = match persist_session(&id, &dir, &profile, persistent).await {
                 Ok(view) => view,
                 Err(error) => {
                     stop(&id, &dir, true)
@@ -338,7 +350,7 @@ async fn handle(
     }
 }
 
-// Elevate only after signing a Wire-specific session as the developer. No
+// Elevate only after obtaining a Wire lease as the invoking developer. No
 // secret appears in argv, environment variables or the machine output stream.
 fn send(event: Result<&View, String>) -> Result<()> {
     let mut out = io::stdout().lock();
@@ -398,6 +410,7 @@ pub(super) async fn execute(request: Request) -> Result<()> {
             .find(|p| Path::new(p).is_file())
             .context("install sudo or doas to set up workstation networking")?;
         let mut command = Command::new(program);
+        command.env_remove("BASEDEF_DEPLOY_KEY");
         if report::unattended()
             || !io::stdin().is_terminal()
             || !io::stderr().is_terminal()

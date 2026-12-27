@@ -4,7 +4,7 @@
 
 Should each Base join the tailnet as its own node, or should it use a node you already manage on the Host? Choose **userspace** to keep the Base's node identity and state separate. Choose **host** to reuse an existing Tailscale installation with a stable tailnet IPv4 address on every Host.
 
-Both modes carry authenticated TCP streams **between Switchboards**. Neither joins application containers to the tailnet, advertises a subnet, publishes Redis to tailnet users or supplies SSH access. `control.transport: tailscale` is a separate [Docker-over-SSH option](control-and-ci.md#control-paths), not a consequence of choosing this Wire.
+Both modes carry authenticated TCP streams **between Switchboards**. Neither joins application containers to the tailnet, advertises a subnet, publishes Redis to tailnet users or supplies SSH access. If you already use a tailnet for [operator SSH and Docker access](access-policy.md), use its SSH destination as the Host `address`, independently of the Wire transport.
 
 ## Join with managed userspace nodes
 
@@ -34,7 +34,7 @@ Review the saved public `endpoint` and `wire` pins for all Hosts. The first is f
 
 ## Point userspace nodes at Headscale
 
-Use v0.2.1 or newer agents and keys issued by your Headscale server. Use this **instead** of the preceding block; the variable name can stay the same, but its source must change.
+Use keys issued by your Headscale server. Use this **instead** of the preceding block; the variable name can stay the same, but its source must change.
 
 ```yaml
 wire:
@@ -84,7 +84,7 @@ basedef manifest check
 basedef --host api host bootstrap --replace
 ```
 
-Repeat **every** required `--env NAME` option. `--replace` recreates both containers and interrupts private traffic while retaining the state volume. It enrolls the current controller as an administrator, so use the approved enrollment identity. Verify the returned pins.
+Repeat **every** required `--env NAME` option. `--replace` requires existing Docker access and recreates both containers, interrupting private traffic while retaining the state volume. Verify that both public pins are unchanged.
 
 ## Apply and verify both ends
 

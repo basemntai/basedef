@@ -16,7 +16,7 @@ flowchart TD
 
 A **Base** is an infrastructure environment, named by `base` in the Manifest. The API and inference server can have separate repositories and release schedules while sharing `inference-demo`. Use [separate Bases](multiple-apps.md#when-to-split-wires-or-bases) for environments you administer independently, such as staging and production.
 
-A **Host** is one Linux machine running Docker. Its name is the key under `hosts`, such as `db`. Its `address` tells the operator how to reach it for setup. Applications don't need that address.
+A **Host** is one Linux machine running Docker. Its name is the key under `hosts`, such as `db`. Its `address` selects an SSH destination for operator commands, or `local` for the Engine selected by the Docker CLI. Applications don't need that address.
 
 A **Site** groups Hosts by location or provider. Here `api` and `db` belong to `cloud`, while `inference` belongs to `lab`. A Site helps select nearby routes. It doesn't decide where containers run. A **Host tag** is another way to filter machines, such as `--tag compute`. [Hosts, Sites and tags](hosts.md)
 
@@ -60,8 +60,8 @@ Matching Wire names don't connect separate Bases. To [connect two Bases](network
 
 The **Manifest** is the YAML file describing the desired Base, normally `basedef/basedef.yml`. A **destination** such as `-d prod` merges a [configuration overlay](destinations.md). It selects a different Base only if the resulting `base` changes.
 
-- **Enrollment** establishes trust on a Host. `host bootstrap` installs the **agent** and Switchboard on a Docker-ready Host. The agent manages Docker containers, health checks, Releases and ingress. Switchboard handles private traffic.
-- **Apply** installs reviewed settings on selected Hosts. Editing YAML alone changes nothing live. `manifest apply` can change routes but doesn't create an application Release or replace enrollment permissions.
+- **Enrollment** establishes the Host's public identities. `host bootstrap` installs the **agent** and Switchboard on a Docker-ready Host. The agent manages Docker containers, health checks, Releases and ingress. Switchboard handles private traffic. Enrollment doesn't register operator accounts.
+- **Apply** installs reviewed settings on selected Hosts. Editing YAML alone changes nothing live. `manifest apply` can change routes but doesn't create an application Release or manage SSH access or Deploy keys.
 - A **secret reference** names a source, such as `dotenv://SESSION_KEY`. Keep the value outside the Manifest. [Secret sources](secrets.md)
 
 ## Artifacts, Deploys and Releases
@@ -80,10 +80,10 @@ Here `-P` skips building and pushing because the image already exists. `--skip-a
 - A **health check** tests whether a replica is ready to serve. **Status** reports Host reachability, the active Release and ready replica counts. `healthy 2/2` means both expected replicas on that Host are ready.
 - A **rollback** returns a workload to a retained image. It doesn't restore an old database or old secrets. [Health and recovery](health.md)
 
-## Controllers, pins and grants
+## SSH, Deploy keys and pins
 
-A **controller** is an operator identity. `basedef auth id` prints its public ID. A **pin** identifies a Host to the client. `basedef/<base>.pins.yml` records separate public keys for control and Wire traffic. Neither a public ID nor a copy of the project grants access.
+**Operator access** comes from existing SSH and Docker permissions, or access to the current Docker context for `address: local`. A **Deploy key** authenticates CI to the agent over iroh. It authorizes the agent's operations on the Hosts that trust it, not just Deploys. Neither path grants application credentials. [Control and CI](control-and-ci.md)
 
-A **grant** is an enrolled permission for a controller. Its **scope** specifies what the controller may do: `read`, `deploy`, `exec`, `wire` or `admin`. A developer can have Wire access to Redis without permission to deploy the API. [Controller permissions](access-policy.md)
+A **pin** verifies the Host's identity. `basedef/<base>.pins.yml` records separate public keys for control and Wire traffic. A copy of the pins or project does not authorize access.
 
-When a developer [joins from a laptop](wire-join.md), the selected Host's Switchboard acts as the **gateway**. The developer uses the same authorized names and ports as containers. Wire access doesn't replace database credentials or protect against direct access over a shared Docker bridge.
+When an operator [joins from a laptop](wire-join.md), the selected Host's Switchboard acts as the **gateway**. A 12-hour lease lets the laptop connect to the same TCP Callsigns as containers on that Wire. Wire access doesn't replace database credentials or protect against direct access over a shared Docker bridge.

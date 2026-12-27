@@ -119,8 +119,6 @@ A normal change reloads checked configuration in place. Changing `ingress.proxy`
 
 `ingress.alderson` runs one managed [Alderson](https://github.com/divergentlabsxyz/alderson) CPU ONNX sidecar per selected ingress Host to inspect request metadata before forwarding to a configured route. It is **off by default**: omit `ingress.alderson` and there is no sidecar container, no socket mount in the proxy, no scanning and no sidecar network.
 
-**Availability.** Use v0.15.0 or newer on the CLI, agent and Switchboard of every Host receiving a Manifest with `ingress.alderson`, even if only an ingress Host will run the sidecar. Older agents and Switchboards reject that field. On existing Bases, follow the [coordinated upgrade](upgrading.md#from-v014x-to-v0150) before editing or applying the Manifest. `host upgrade` alone intentionally leaves a separate Switchboard in place.
-
 Alderson upstream describes its model and sidecar as a research preview. It is **not a WAF and not an authentication or authorization boundary**. Keep application authentication, authorization, input validation, parameterized queries, TLS and any full WAF you rely on.
 
 ### Package a self-contained image
@@ -249,8 +247,10 @@ ingress:
 
 Apply and reconcile commands have distinct jobs:
 
-- `basedef manifest apply` uploads the complete local Manifest and dotenv values to the selected enrolled Hosts and sets desired configuration there, reconciling applicable ingress. Select the ingress Hosts you intend to update (for example `--host front` or `--host front-a,front-b`); Apply on a subset leaves other Hosts' installed Manifests untouched. Apply requires unscoped `admin` or Docker admin access.
-- `basedef ingress sync` reconciles from the Manifest **already installed on the Host**. It never uploads local YAML edits. Use it after pre-pulling a private image on the Host, or to reconcile installed settings after an interrupted or drifted sync. It also requires administrative access.
+- `basedef manifest apply` uploads the complete local Manifest and dotenv values to the selected enrolled Hosts and sets desired configuration there, reconciling applicable ingress. Select the ingress Hosts you intend to update (for example `--host front` or `--host front-a,front-b`); Apply on a subset leaves other Hosts' installed Manifests untouched.
+- `basedef ingress sync` reconciles from the Manifest **already installed on the Host**. It never uploads local YAML edits. Use it after pre-pulling a private image on the Host, or to reconcile installed settings after an interrupted or drifted sync.
+
+Use [authorized control access](access-policy.md) for either change.
 
 Disruption and replacement rules:
 
@@ -310,10 +310,10 @@ Use the same selectors and destination throughout. In this example `front` is th
 # Local validation only (needs the real 64-hex digest, not the placeholder):
 basedef manifest check
 
-# Upload desired configuration and reconcile on the selected ingress Host (admin):
+# Upload desired configuration and reconcile on the selected ingress Host:
 basedef --host front manifest apply
 
-# Proxy logs and Alderson sidecar logs (protected read access):
+# Proxy logs and Alderson sidecar logs (authorized operator control):
 basedef --host front ingress logs -n 80
 basedef --host front ingress logs --alderson -n 80
 basedef --host front ingress logs --alderson -f -t -n 50   # follow with timestamps; Ctrl-C stops
@@ -323,8 +323,8 @@ basedef --host front ingress logs --alderson -f -t -n 50   # follow with timesta
 
 - Default `ingress logs` reads Caddy or HAProxy. `--tunnel` selects `cloudflared`; `--alderson` selects the managed sidecar. **`--alderson` conflicts with `--tunnel`** and the CLI rejects combining them. Never combine either selector with the other.
 - All three accept the normal [log options](commands.md#log-options) (`-f`, `-n`/`--lines`, `-t`/`--timestamps`, `--since` epoch seconds, `--grep` case-sensitive substring) and target selected `ingress.hosts`.
-- All three use normal protected read access (`read` scope). As with the other `@...` component logs (`@ingress`, `@cloudflared`, `@switchboard`), a `read` grant must cover the internal component name: an unscoped `read` grant on the Host covers `@alderson`, whereas a grant scoped only to `service: api` or a Deploy-only credential does not. With SSH/Docker admin access on the Host you can also read logs directly through Docker.
-- `--alderson` requires `alderson` in the local Manifest; otherwise the CLI fails with `no Alderson sidecar configured`. On an older CLI `--alderson` is an unknown argument.
+- All three require [authorized control access](access-policy.md): Docker locally or over SSH, or a Deploy key over pinned iroh. An operator with Docker access can also read them directly through Docker.
+- `--alderson` requires `alderson` in the local Manifest; otherwise the CLI fails with `no Alderson sidecar configured`.
 - Logs stay bounded by what was emitted: because only path and metadata cross the socket, sidecar decisions are about those fields, not headers or bodies. Still treat logs as operational data and review before sharing.
 
 Send real API traffic and compare results, not just TLS handshakes:

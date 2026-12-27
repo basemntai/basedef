@@ -363,12 +363,12 @@ fn help_version_and_follow_are_safe_for_machine_consumers() {
         stream["error"]
             .as_str()
             .unwrap()
-            .contains("no pinned endpoint")
+            .contains("set the Host address")
     );
 }
 
 #[test]
-fn plans_respect_aliases_and_deploy_only_credentials() {
+fn deploy_key_plans_only_skip_apply_when_requested() {
     let dir = project(
         "base: lab\nhosts: {edge: {}}\nservices: {api: {hosts: [edge], artifact: api:v1}}\naliases: {ship: [deploy, api]}\n",
     );
@@ -388,15 +388,19 @@ fn plans_respect_aliases_and_deploy_only_credentials() {
     assert_eq!(plan["apply_hosts"], json!([]));
     assert_eq!(plan["pull"], false);
     assert_eq!(plan["artifact"], "api:v1");
-    for auth in ["BASEDEF_DEPLOY_TOKEN", "BASEDEF_GITHUB_AUDIENCE"] {
+    for (args, apply) in [
+        (&[][..], json!(["edge"])),
+        (&["--skip-apply"][..], json!([])),
+    ] {
         let output = basedef(root)
-            .env(auth, "not-an-actual-credential")
+            .env("BASEDEF_DEPLOY_KEY", "not-an-actual-credential")
             .args(["--jsonl", "deploy", "api", "--dry-run", "--version", "next"])
+            .args(args)
             .output()
             .unwrap();
         let data = report(output, true, 0);
         let plan = &data["results"][0];
-        assert_eq!(plan["apply_hosts"], json!([]));
+        assert_eq!(plan["apply_hosts"], apply);
         assert_eq!(plan["artifact"], "api:next");
         assert_eq!(plan["build"], true);
         assert_eq!(plan["pull"], true);
@@ -520,7 +524,7 @@ fn wire_join_rejects_unapproved_and_untrusted_sessions_before_elevation() {
                 .env(key, "untrusted")
                 .output()
                 .unwrap(),
-            "CI Deploy credentials",
+            "are retired",
         );
     }
     let pin = "fcebbbc343846bd1cc4d524319a219b13054ac6862265afc2aed66c13458d2c8";
@@ -531,38 +535,26 @@ fn wire_join_rejects_unapproved_and_untrusted_sessions_before_elevation() {
     )
     .unwrap();
     invalid(join(&["--json", "--persist"]).output().unwrap(), "--yes");
+    invalid(
+        join(&["--json", "--persist", "--yes"]).output().unwrap(),
+        "set the Host address",
+    );
 }
 
 #[test]
-fn wire_grants_require_a_declared_wire_and_cannot_expand_other_scopes() {
-    let dir = project("base: shop\nhosts: {api: {}}\n");
-    let root = dir.path();
-    let id = machine(root, &["--json", "auth", "id"], 0)["results"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for (scope, wire, valid) in [
-        ("wire", "default", true),
-        ("wire", "asia", true),
-        ("wire", "other", false),
-        ("read", "asia", false),
-        ("admin", "default", false),
-    ] {
-        fs::write(root.join("basedef/basedef.yml"),format!("base: shop\nhosts: {{api: {{}}}}\nwires: {{asia: {{}}}}\ncontrol:\n  policy:\n    controllers:\n      - id: '{id}'\n        scopes: [{scope}]\n        wire: {wire}\n")).unwrap();
-        let result = machine(
-            root,
-            &["--json", "manifest", "check"],
-            if valid { 0 } else { 1 },
+fn retired_operator_and_oidc_policy_cannot_silently_grant_access() {
+    for policy in ["controllers: []", "github: []"] {
+        let dir = project(&format!(
+            "base: shop\nhosts: {{api: {{address: deploy@api}}}}\ncontrol:\n  policy:\n    {policy}\n"
+        ));
+        let data = machine(dir.path(), &["--json", "deploy", "--dry-run"], 1);
+        assert!(
+            data["error"]
+                .as_str()
+                .unwrap()
+                .contains("control.policy was removed")
         );
-        if !valid {
-            assert!(
-                result["error"]
-                    .as_str()
-                    .unwrap()
-                    .to_lowercase()
-                    .contains("wire")
-            );
-        }
+        assert!(!dir.path().join(".basedef").exists());
     }
 }
 

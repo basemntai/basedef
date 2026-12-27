@@ -1,15 +1,15 @@
 //! Both session modes use the same routing loop. Publish only a live gateway's
 //! authorized names and tear down its TCP streams when that session ends.
 
-use super::{Address, Profile, Route, View, admin, names, session_dir, session_id};
-use crate::wire::join::Session;
-use anyhow::{Context as _, Result, bail, ensure};
+use super::{Address, Gateway, Profile, Route, View, admin, names, session_dir, session_id};
+use crate::wire::join::{self, Session};
+use anyhow::{Context as _, Result, bail};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
     sync::{Semaphore, oneshot},
     task::JoinSet,
-    time::{sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 
 pub(super) async fn interrupt() -> Result<()> {
@@ -80,17 +80,11 @@ async fn listen(
     }
 }
 
-async fn connect(profile: &Profile) -> Result<(&str, Session)> {
+async fn connect(profile: &Profile) -> Result<(&Gateway, Session)> {
     let mut failure = None;
     for gateway in &profile.gateways {
         match gateway.credential.connect(profile.iroh.as_deref()).await {
-            Ok(session) => {
-                ensure!(
-                    !session.routes.is_empty(),
-                    "no authorized TCP routes on this Wire"
-                );
-                return Ok((&gateway.host, session));
-            }
+            Ok(session) => return Ok((gateway, session)),
             Err(e) => failure = Some(e.context(format!("Switchboard {}", gateway.host))),
         }
     }
@@ -99,11 +93,17 @@ async fn connect(profile: &Profile) -> Result<(&str, Session)> {
 
 async fn serve(
     id: &str,
-    host: &str,
+    gateway: &Gateway,
     session: Session,
     view: &mut View,
     show: fn(&View) -> Result<()>,
 ) -> Result<()> {
+    let expires = gateway.credential.expires();
+    let left = join::remaining(expires)?;
+    if left.is_zero() {
+        return Ok(());
+    }
+    let deadline = Instant::now() + left;
     let session = Arc::new(session);
     let listeners = names::install(id, &view.wire, &session.routes)?;
     let slots = Arc::new(Semaphore::new(1024));
@@ -122,12 +122,15 @@ async fn serve(
             ip,
         });
     }
-    view.host = Some(host.to_string());
+    view.host = Some(gateway.host.clone());
+    view.expires = Some(expires);
     view.state = "connected".into();
     view.reason = None;
     admin::save_view(&session_dir(id), view)?;
     show(view)?;
     tokio::select! {
+        biased;
+        _ = sleep_until(deadline) => Ok(()),
         _ = session.closed() => Ok(()),
         result = workers.join_next() => {
             let listener = result.context("no TCP listeners")?;
@@ -146,6 +149,8 @@ pub(super) async fn run(
     let id = session_id(&profile.base, &profile.wire);
     let dir = session_dir(&id);
     let mut view = View::new(&profile.base, &profile.wire, persistent, "connecting");
+    let expires = profile.expires();
+    view.expires = Some(expires);
     // Publish startup before touching the resolver. If it's locked, the
     // installer can detect a stopped worker and unregister it immediately.
     admin::save_view(&dir, &view)?;
@@ -153,31 +158,58 @@ pub(super) async fn run(
     let online = async {
         let mut backoff = 1;
         loop {
-            let connected = timeout(Duration::from_secs(60), connect(profile))
+            let left = join::remaining(expires)?;
+            if left.is_zero() {
+                break;
+            }
+            let connected = timeout(left.min(Duration::from_secs(60)), connect(profile))
                 .await
                 .context("timed out reaching Wire gateways")
                 .and_then(|r| r);
             let result = match connected {
-                Ok((host, session)) => {
+                Ok((gateway, session)) => {
                     backoff = 1;
-                    let outcome = serve(&id, host, session, &mut view, show).await;
+                    let outcome = serve(&id, gateway, session, &mut view, show).await;
                     names::remove(&id)?;
                     outcome
                 }
                 Err(e) => Err(e),
             };
+            let left = join::remaining(expires)?;
+            if left.is_zero() {
+                break;
+            }
             if !persistent && let Err(error) = result {
                 return Err(error);
             }
             view.state = "offline".into();
             view.host = None;
+            view.expires = Some(expires);
             view.routes.clear();
             view.reason = result.err().map(|e| format!("{e:#}"));
             admin::save_view(&dir, &view)?;
             show(&view)?;
-            sleep(Duration::from_secs(backoff)).await;
+            sleep(left.min(Duration::from_secs(backoff))).await;
             backoff = (backoff * 2).min(30);
         }
+
+        view.state = "expired".into();
+        view.host = None;
+        view.expires = Some(expires);
+        view.routes.clear();
+        let mode = if persistent { " --persist" } else { "" };
+        view.reason = Some(format!(
+            "authorization expired; rerun basedef wire join --wire {}{mode} with the same Manifest and Host selectors",
+            view.wire
+        ));
+        admin::save_view(&dir, &view)?;
+        show(&view)?;
+        if persistent {
+            // Leave the startup entry in place. Only the developer's CLI can
+            // reauthorize, and neither startup nor retries may invoke SSH.
+            std::future::pending::<()>().await;
+        }
+        Ok(())
     };
     let result = tokio::select! {
         biased;

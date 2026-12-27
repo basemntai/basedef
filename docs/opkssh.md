@@ -1,10 +1,10 @@
 # Bootstrap SSH with opkssh and Pigeons
 
-[Docs](README.md) · [Host setup](hosts.md) · [CLI reference](commands.md#host-routing-and-logs) · [Host agent permissions](access-policy.md)
+[Docs](README.md) · [Host setup](hosts.md) · [CLI reference](commands.md#host-routing-and-logs) · [Operator access](access-policy.md)
 
 Use your Mac or Linux workstation's normal `ssh`, `scp` and Docker CLI without exposing TCP 22. [Pigeons](https://github.com/n0-computer/pigeons) carries SSH over iroh; [opkssh](https://github.com/openpubkey/opkssh) verifies short-lived credentials issued through your own OpenID Connect (OIDC) provider. The basedef CLI embeds and runs the [developer installer](../setup-ssh-dev.sh) and [Linux Host installer](../setup-ssh-host.sh). You don't need to fetch or paste scripts for an existing server.
 
-[Install basedef v0.11.0 or later](getting-started.md#install-basedef) and check `basedef host access --help`. Keep an independent administrative session or provider console throughout the first test.
+[Install basedef](getting-started.md#install-basedef) and check `basedef host access --help`. Keep an independent administrative session or provider console throughout the first test.
 
 | Your starting point | What to do |
 | --- | --- |
@@ -53,7 +53,6 @@ From a new application directory, run `basedef init`. For this test, replace `ba
 base: lab
 hosts:
   api: {address: admin@api-tailnet}
-control: {transport: iroh}
 ```
 
 Replace `admin@api-tailnet` with the current, trusted SSH destination. This initial account needs root or non-interactive sudo or doas. It need not be the same account as `--ssh-user`. A Tailscale SSH alias works if the local OpenSSH client can reach it in batch mode with strict host-key checking.
@@ -85,7 +84,6 @@ No SSH connection to the VPS is needed for this path. Use a cloud-init capable L
 ```yaml
 base: lab
 hosts: {api: {}}
-control: {transport: iroh}
 ```
 
 1. Generate the exact user data locally:
@@ -133,7 +131,7 @@ basedef --json --host api host access --yes \
   --identity "$HOME/.ssh/opk_dex"
 ```
 
-Use the same identity path for the same alias. A successful `access` event names the Host, user, alias and profile path. Check the final `ok` and process exit status. stderr is diagnostic, never the JSON protocol. Unattended setup fails instead of falling back to a different route or prompting. `BASEDEF_DEPLOY_TOKEN` and `BASEDEF_GITHUB_AUDIENCE` cannot configure SSH access. A GitHub Actions identity is **not** a human Dex login. Use [Deploy-only CI](control-and-ci.md) separately.
+Use the same identity path for the same alias. A successful `access` event names the Host, user, alias and profile path. Check the final `ok` and process exit status. stderr is diagnostic, never the JSON protocol. Unattended setup fails instead of falling back to a different route or prompting. [Deploy keys](control-and-ci.md) authenticate to the basedef agent; they cannot configure SSH access or replace an opkssh login.
 
 ## Enroll Docker when ready
 
@@ -149,7 +147,7 @@ basedef --host api host bootstrap --opkssh
 
 The CLI verifies the private SSH route before using Docker over it. `host setup` needs root or non-interactive sudo or doas on the **destination** account when preparing Docker. Granting Docker access gives **everyone authorized for the SSH client** root-equivalent control over that Engine. `--offline` skips the agent image pull only, not the SSH tool downloads. Neither command applies the Manifest or deploys applications. Review the separate `basedef/<base>.pins.yml` before [Apply](hosts.md#verify-enrollment-before-apply).
 
-The alias is used only for that operation. Set `address: bd-lab-api` explicitly if you want future Docker admin commands such as `host upgrade` to use it. `control.transport: iroh` and the application Wire remain unchanged.
+The alias is used only for that operation. Set `address: bd-lab-api` explicitly to use it for later operator commands, and leave `control.transport` unset. Once Docker access works over that alias, an operator can use it on a new laptop without re-enrolling the Base. This does not change the application Wire.
 
 ## Recovery and security boundaries
 

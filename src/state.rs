@@ -1,12 +1,15 @@
-//! Local identities, atomic state updates and private operator files.
+//! Host identities, atomic state updates and private operator files.
 
 use anyhow::{Context as _, Result, ensure};
+#[cfg(target_os = "linux")]
 use iroh::SecretKey;
+#[cfg(target_os = "linux")]
+use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File, Metadata, OpenOptions},
-    io::{self, ErrorKind, Read, Write},
+    io::{self, ErrorKind, Write},
     path::Path,
 };
 
@@ -138,35 +141,16 @@ pub(crate) fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(result?)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn private_key(dir: &Path, filename: &str) -> Result<SecretKey> {
     let directory = private_dir(dir)?;
-    #[cfg(unix)]
-    {
-        let meta = directory.metadata()?;
-        ensure!(
-            meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0,
-            "insecure key directory {}",
-            dir.display()
-        );
-    }
-    // Keep the Linux directory lock compatible with running agents. On
-    // platforms without directory locking, never unlink the lock file.
-    #[cfg(target_os = "linux")]
-    let lock = directory;
-    #[cfg(all(unix, not(target_os = "linux")))]
-    let (lock, _) = open_regular(
-        &dir.join(".identity.lock"),
-        File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .mode(0o600),
-    )?;
-    #[cfg(windows)]
-    let lock = windows::key_lock(dir, &directory)
-        .with_context(|| format!("locking key directory {}", dir.display()))?;
-    lock.lock()?;
+    let meta = directory.metadata()?;
+    ensure!(
+        meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0,
+        "insecure key directory {}",
+        dir.display()
+    );
+    directory.lock()?;
 
     let path = dir.join(filename);
     let (mut file, meta) = match open_regular(&path, File::options().read(true)) {
@@ -178,15 +162,12 @@ pub(crate) fn private_key(dir: &Path, filename: &str) -> Result<SecretKey> {
         }
         Err(err) => return Err(err.into()),
     };
-    ensure!(meta.len() == 32, "invalid control key {}", path.display());
-    #[cfg(unix)]
+    ensure!(meta.len() == 32, "invalid Host key {}", path.display());
     ensure!(
         meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
         "{} must be owner-only (chmod 600)",
         path.display()
     );
-    #[cfg(windows)]
-    windows::require_private(&file).with_context(|| format!("insecure key {}", path.display()))?;
     let mut bytes = [0; 32];
     file.read_exact(&mut bytes)?;
     Ok(SecretKey::from_bytes(&bytes))
@@ -195,6 +176,7 @@ pub(crate) fn private_key(dir: &Path, filename: &str) -> Result<SecretKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use std::{sync::Barrier, thread};
 
     #[test]
@@ -210,6 +192,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn concurrent_first_use_publishes_one_identity() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -217,7 +200,7 @@ mod tests {
         let start = Barrier::new(4);
         let read = || {
             start.wait();
-            private_key(&dir, "controller.key").map(|key| key.public())
+            private_key(&dir, "control.key").map(|key| key.public())
         };
         thread::scope(|s| -> Result<()> {
             let readers = [s.spawn(read), s.spawn(read), s.spawn(read)];
@@ -225,30 +208,27 @@ mod tests {
             for reader in readers {
                 assert_eq!(reader.join().unwrap()?, first);
             }
-            assert_eq!(private_key(&dir, "controller.key")?.public(), first);
+            assert_eq!(private_key(&dir, "control.key")?.public(), first);
             Ok(())
         })
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn unprotected_keys_are_not_adopted_or_rotated() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join(".basedef");
         let _directory = private_dir(&dir)?;
         let path = dir.join("key");
-        // A normal Windows file inherits permissions instead of protecting
-        // its DACL against later changes to the parent.
+        use std::os::unix::fs::PermissionsExt;
         fs::write(&path, [7; 32])?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
-        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
         assert!(private_key(&dir, "key").is_err());
         assert_eq!(fs::read(path)?, [7; 32]);
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn linked_keys_are_rejected_without_replacement() -> Result<()> {
         let tmp = tempfile::tempdir()?;

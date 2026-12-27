@@ -59,7 +59,7 @@ basedef switchboard logs -n 20
 basedef --non-interactive service logs api -n 100
 ```
 
-The CLI recognizes common text levels, `level=warn`, top-level JSON fields such as `level` or `severity`, Pino numeric levels and Redis markers. It doesn't assume every stderr line is an error. Unknown messages keep their original text. `switchboard logs` reads the private networking container on v0.12.0 and later; `host logs` reads the control agent.
+The CLI recognizes common text levels, `level=warn`, top-level JSON fields such as `level` or `severity`, Pino numeric levels and Redis markers. It doesn't assume every stderr line is an error. Unknown messages keep their original text. `switchboard logs` reads the private networking container; `host logs` reads the control agent.
 
 Use `NO_COLOR=1` or `--non-interactive` for plain output. Pipes, redirection, `CI`, `TERM=dumb`, `--json` and `--jsonl` disable basedef styling. Colors are applied **after** filtering, only on the workstation. They don't change Docker records, file exports or OpenTelemetry. Application-provided escape sequences are still application data.
 
@@ -70,13 +70,13 @@ The [production overlay](examples/basedef.prod.yml) uses two API replicas and Cl
 ```sh
 basedef -d prod --host api ingress logs -t -n 80
 basedef -d prod --host api ingress logs --tunnel -t -n 80
-# With experimental ingress.alderson enabled on v0.15.0 or newer:
+# With experimental ingress.alderson enabled:
 basedef -d prod --host api ingress logs --alderson -t -n 80
 basedef -d prod --host api service releases api
 basedef -d prod --host api logs api -t -n 80
 ```
 
-`ingress logs` reads the configured proxy (Caddy or HAProxy); `--tunnel` selects `cloudflared`; `--alderson` selects the experimental sidecar when `ingress.alderson` is enabled on v0.15.0 or newer. **`--alderson` and `--tunnel` conflict.** All three target selected ingress Hosts and use the same log options and protected `read` access. The grant must cover `@ingress`, `@cloudflared` or `@alderson`: unscoped `read` covers them, but a grant scoped to `service: api` or a Deploy token does not. `--alderson` fails locally with `no Alderson sidecar configured` if `alderson` is omitted from local YAML.
+`ingress logs` reads the configured proxy (Caddy or HAProxy); `--tunnel` selects `cloudflared`; `--alderson` selects the experimental sidecar when `ingress.alderson` is enabled. **`--alderson` and `--tunnel` conflict.** All three target selected ingress Hosts and use the same log options. `--alderson` fails locally with `no Alderson sidecar configured` if `alderson` is omitted from local YAML.
 
 Sidecar input is path and metadata only (method, path without query string, route hostname and normalized trusted client IP), so sidecar logs reflect those fields and scoring outcomes rather than request bodies or query strings. Sidecar logs include `aldersond` startup/scorer output and bridge JSON events: `alderson_finding` (with `tier` and `blocked: true` only for an enforced `auto_block`), and `alderson_score_unavailable` / `alderson_score_recovered` transitions when scoring requests to the local scorer fail or recover (50 ms scoring timeout, non-200 reply or connection failure). In `enforce` only actual sidecar 403s block; timeout, overload or sidecar-down errors fail open. With HAProxy and Alderson enabled, HTTP access logs include `status=` and `alderson=` per request: `alderson=blocked` is a sidecar block, `alderson=checked` means the bridge returned success (queued in `shadow`, non-blocked verdict in `enforce`) and `alderson=unavailable` marks a failed/unavailable check (fail-open in `enforce`, skipped in `shadow`, or `-` where no route check ran). With Caddy and Alderson enabled, JSON access logs add an `alderson` field on non-clean outcomes (`blocked` for sidecar denials, `degraded` with `alderson_status` for non-204/non-403 bridge replies such as queue-full `503`, or `unavailable` when the socket check fails or times out); requests that pass normally have no block marker. A healthy connector, sidecar or clean log tail doesn't establish that the proxy could contact a backend or that blocking is active. Check proxy errors, sidecar fail-open errors, API readiness and the actual request path. See the [Alderson sidecar guide](ingress.md#experimental-alderson) for packaging, modes and removal.
 
@@ -126,15 +126,8 @@ Expect no output on success here. The agent buffers stdout (64 MiB maximum), dis
 
 ## Check permissions and missing evidence
 
-For iroh, these are the minimum controller scopes. `--host` narrows targets, not authority.
+Status, logs, Release history, audit, routes and `exec` require [authorized control access](access-policy.md): Docker locally or over SSH, or a Deploy key over pinned iroh. `--host` narrows command targets, not credential authority. Docker access and Deploy keys are root-equivalent; logs and `exec` can expose workload data and secrets. A Deploy lock does not block authorized `exec`.
 
-| Task | Required grant |
-| --- | --- |
-| Named Status, logs or Release history | `read` covering that workload key |
-| All-workload Status, `host status`, `audit`, `switchboard routes` | `read` without a Service restriction |
-| Agent, Switchboard, proxy or Tunnel logs | `read` covering `@agent`, `@switchboard`, `@ingress` or `@cloudflared` respectively; an `api` grant doesn't cover them |
-| Run a command | `exec` covering the workload; `read` alone isn't enough |
-
-Unrestricted `admin` includes all of these. Deploy-only credentials can't run diagnostics. Docker-based control is administrative. A Deploy lock does not block authorized `exec`.
+Use an existing authorized path. Don't issue or broaden a CI credential merely to look at logs; ask an existing operator or use an application-level check.
 
 After a rejected candidate, `logs api` may already show the previous Release. Check `basedef --host api audit`, Release history and agent logs before retrying. If the agent itself is unreachable, `host logs` also needs that agent; use the [Host-side checks](troubleshooting.md#targeting-and-authorization). Logs and command output aren't scrubbed of application secrets. Redact credentials, headers, URLs and customer data before sharing even a filtered excerpt.

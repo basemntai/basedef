@@ -35,7 +35,7 @@ services:
 | `-d prod` | `basedef/secrets-common`, then `basedef/secrets.prod` **instead of** `basedef/secrets` |
 | `secrets: {env_file: .env}` | That exact file only, even with `-d`. Paths are relative to the working directory unless absolute. |
 
-`setup`, `manifest apply` and a normal `deploy` collect the effective keys per selected Host and send them over the administrative channel. The agent stores a private **plaintext** snapshot (mode `0600`) separate from the approved Manifest. Protect the state volume and backups. `deploy --skip-apply`, `redeploy` and Deploy-only token or OIDC jobs use the installed snapshot. They need no operator file for application secrets.
+`setup`, `manifest apply` and a normal `deploy` collect the effective keys per selected Host and send them over the authorized control path. The agent stores a private **plaintext** snapshot (mode `0600`) separate from the approved Manifest. Protect the state volume and backups. `deploy --skip-apply` and `redeploy` use the installed snapshot and need no operator file for application secrets. A CI Deploy key does not skip Apply by itself.
 
 ## Select sources per value
 

@@ -2,7 +2,7 @@
 
 [Docs](README.md) · [Skill source](../skills/basedef/SKILL.md) · [Agent Skills specification](https://agentskills.io/specification)
 
-Skill **v1.15.0** targets [basedef v0.15.0](getting-started.md#install-basedef). It covers [experimental Alderson ingress](ingress.md#experimental-alderson), [private iroh relays](iroh.md#use-your-own-relays), [local CLI updates](upgrading.md#update-the-local-cli), [developer Wire access](wire-join.md), [Deploy locks](deployments.md#automatic-deploy-locks), [agent handoff](upgrading.md#upgrade-an-enrolled-host) and [colored logs](logging.md#read-color-coded-logs). It distinguishes [private SSH setup](opkssh.md) on existing Linux Hosts from cloud-init on new VPSs, checks the Host account and service manager, explains how to preview Deploys and interpret JSON and JSONL, and covers troubleshooting Services, Wire, ingress, credentials and logs. It is not the **Host agent**. Installing or updating the skill neither installs the `basedef` binary nor authorizes changes.
+Skill **v1.16.0** targets **basedef v0.16.0**. It covers [SSH and Docker operator access](access-policy.md), [CI Deploy keys](ci-recipes.md), [developer Wire access](wire-join.md), [private iroh relays](iroh.md#use-your-own-relays), [experimental Alderson ingress](ingress.md#experimental-alderson), [Deploy locks](deployments.md#automatic-deploy-locks), [upgrades](upgrading.md) and [logs](logging.md). It distinguishes [private SSH setup](opkssh.md) on existing Linux Hosts from cloud-init on new VPSs, and explains local Deploy previews, JSON and JSONL. It is not the **Host agent**. Installing or updating the skill neither installs the `basedef` binary nor authorizes changes.
 
 ## Install from GitHub
 
@@ -24,7 +24,7 @@ npx skills update basedef
 basedef --version
 ```
 
-The first two commands check installed skills and refresh just `basedef`. The last checks the operator CLI separately. Confirm `basedef host --help` lists `access` and `cloud-init` before using those commands. [Upgrading from v0.9.x](upgrading.md#from-v09x-to-v0100) doesn't require replacing Host agents.
+The first two commands check installed skills and refresh just `basedef`. The last checks the operator CLI separately. Use `basedef --help` and `basedef host --help` to check the commands available on the workstation.
 
 ## Prompts to try
 

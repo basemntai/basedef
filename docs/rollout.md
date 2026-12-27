@@ -63,9 +63,9 @@ basedef --host api-1 service releases api
 basedef --host api-1 switchboard routes
 ```
 
-Look for `v42` with two ready replicas out of two, `v41` retained, and live local targets. Check the text: a successful Status query can report `degraded`. A Deploy-only CI credential needs a separate reader for these checks.
+Look for `v42` with two ready replicas out of two, `v41` retained, and live local targets. Check the text: a successful Status query can report `degraded`. Use existing [operator or CI access](control-and-ci.md) for these checks; don't distribute a root-equivalent key just to check readiness.
 
-The canary receives ordinary traffic as soon as it becomes routable. There is no weighted percentage or isolated preview. From a caller on the same Wire, compare exact placements rather than letting `api.wire` choose. If the `inference` image includes `curl` and you have `exec` access:
+The canary receives ordinary traffic as soon as it becomes routable. There is no weighted percentage or isolated preview. From a caller on the same Wire, compare exact placements rather than letting `api.wire` choose. If the `inference` image includes `curl` and you are authorized to run a command there:
 
 ```sh
 basedef --host inference service exec inference curl -fsS http://api.api-1.wire:3000/health

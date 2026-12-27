@@ -1,11 +1,11 @@
 //! Provision Docker over OpenSSH, then use the normal container enrollment path.
 
-use super::{bootstrap, ci_auth, execute};
+use super::{bootstrap, deploy_key_set, execute};
 use crate::{manifest::Manifest, output};
 use anyhow::{Context as _, Result, ensure};
 use std::{io::Write, process::Command, process::Stdio};
 
-pub(super) fn ssh_uri(address: &str) -> Result<String> {
+pub(crate) fn ssh_uri(address: &str) -> Result<String> {
     let dest = address.strip_prefix("ssh://").unwrap_or(address);
     let uri = format!("ssh://{dest}");
     let parsed = reqwest::Url::parse(&uri).context("invalid SSH destination")?;
@@ -75,7 +75,7 @@ pub(crate) async fn setup(
     replace: bool,
     offline: bool,
 ) -> Result<()> {
-    ensure!(!ci_auth(), "CI Deploy credentials cannot use host setup");
+    ensure!(!deploy_key_set(), "Deploy keys cannot use host setup");
     super::validate_env(env)?;
     // Validate all addresses before any remote changes. Never install packages locally.
     let mut remote = Vec::new();

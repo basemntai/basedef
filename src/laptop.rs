@@ -1,5 +1,5 @@
-//! Workstation Wire membership. Only delegated session credentials cross the
-//! local privilege boundary, never a Manifest, vault or controller private key.
+//! Workstation Wire membership. The privileged worker gets a delegated session,
+//! never a Manifest, operator key, or SSH/Docker access.
 
 mod admin;
 mod names;
@@ -7,11 +7,11 @@ mod session;
 mod startup;
 
 use crate::{
-    host,
+    control,
     iroh_config::PrivateIroh,
     manifest::{Manifest, label},
     report, terminal,
-    wire::join::{Credential, Route},
+    wire::join::{self, Credential, Route},
 };
 use anyhow::{Context as _, Result, ensure};
 use clap::Subcommand;
@@ -30,12 +30,12 @@ pub(crate) use admin::{admin, daemon};
 
 #[derive(Subcommand)]
 pub(crate) enum Wire {
-    /// Connect to private TCP Callsigns. Stays in the foreground until Ctrl-C.
+    /// Connect to private TCP Callsigns until Ctrl-C or lease expiry.
     Join {
         /// Wire membership to request. Use --host to choose the Switchboard.
         #[arg(long, default_value = "default")]
         wire: String,
-        /// Reconnect in the background and after restart, until wire leave.
+        /// Reconnect through restarts during the lease; rerun to renew it.
         #[arg(long)]
         persist: bool,
         /// Approve machine-wide name mappings, listeners and optional startup.
@@ -94,6 +94,14 @@ impl Profile {
         }
         Ok(())
     }
+
+    fn expires(&self) -> u64 {
+        self.gateways
+            .iter()
+            .map(|gateway| gateway.credential.expires())
+            .max()
+            .expect("validated Wire gateways")
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -127,6 +135,8 @@ struct View {
     persistent: bool,
     state: String,
     host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires: Option<u64>,
     routes: Vec<Address>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -140,6 +150,7 @@ impl View {
             persistent,
             state: state.into(),
             host: None,
+            expires: None,
             routes: Vec::new(),
             reason: None,
         }
@@ -168,12 +179,19 @@ impl View {
         let state = style(&self.state).force_styling(color);
         let state = match self.state.as_str() {
             "connected" => state.green().bold(),
-            "offline" | "stale" => state.yellow(),
+            "offline" | "stale" | "expired" => state.yellow(),
             _ => state,
         };
         print!("{}/{}  {state}  {mode}", self.base, self.wire);
         if let Some(host) = &self.host {
             print!("  via {host}");
+        }
+        if let Some(expires) = self.expires
+            && let Ok(left) = join::remaining(expires)
+            && !left.is_zero()
+        {
+            let minutes = left.as_secs().div_ceil(60).max(1);
+            print!("  (lease: {}h {}m left)", minutes / 60, minutes % 60);
         }
         if let Some(reason) = &self.reason {
             print!(": {reason}");
@@ -223,10 +241,6 @@ impl Wire {
             Self::Join { wire, persist, yes } => {
                 let m = manifest.context("wire join requires a Manifest")?;
                 ensure!(
-                    !host::ci_auth() && !env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true"),
-                    "CI Deploy credentials cannot join a Wire"
-                );
-                ensure!(
                     *persist || !report::machine() || report::streaming(),
                     "use --jsonl for a foreground Wire join, or --persist with --json"
                 );
@@ -234,12 +248,12 @@ impl Wire {
                     wire == "default" || m.wires.contains_key(wire),
                     "unknown Wire {wire}"
                 );
-                let pinned: Vec<_> = hosts
+                let mut pinned = hosts
                     .iter()
                     .filter_map(|host| m.wire.peers.get(host).map(|key| (host, key)))
-                    .collect();
+                    .peekable();
                 ensure!(
-                    !pinned.is_empty(),
+                    pinned.peek().is_some(),
                     "no selected Host has a Wire pin; obtain the verified Base pins before joining"
                 );
                 if !yes {
@@ -250,19 +264,14 @@ impl Wire {
                             && env::var_os("CI").is_none(),
                         "wire join requires --yes to install machine-wide Wire names and TCP listeners without a prompt"
                     );
-                    let duration = if *persist {
-                        "across restarts until wire leave"
-                    } else {
-                        "until Ctrl-C"
-                    };
                     eprint!(
-                        "Join {}/{} {duration}? All local users can reach granted TCP routes. This changes OS host mappings{} and needs administrator access. Type yes: ",
+                        "Join {}/{} with a 12-hour lease? All local users can reach its TCP Callsigns. This changes OS host mappings{} and needs administrator access. Type yes: ",
                         m.base,
                         wire,
                         if *persist {
-                            " and installs a startup service"
+                            " and installs or restarts its startup service"
                         } else {
-                            ""
+                            " until Ctrl-C or lease expiry"
                         }
                     );
                     io::stderr().flush()?;
@@ -276,22 +285,39 @@ impl Wire {
                         m.base, wire
                     ));
                 }
-                let gateways = pinned
-                    .into_iter()
-                    .map(|(host, key)| {
-                        Ok(Gateway {
-                            host: host.clone(),
-                            credential: Credential::issue(&m.base, wire, key)?,
-                        })
-                    })
-                    .collect::<Result<_>>()?;
+                // Authorize as the invoking operator. The worker must never
+                // contact a Host using the operator's Docker, SSH or Deploy key.
+                let mut gateways = Vec::new();
+                let mut failures = Vec::new();
+                for (name, pin) in pinned {
+                    match Credential::issue(m, name, wire, pin).await {
+                        Ok(credential) => gateways.push(Gateway {
+                            host: name.clone(),
+                            credential,
+                        }),
+                        Err(error) => failures.push(format!("{name}: {error:#}")),
+                    }
+                }
+                ensure!(
+                    !gateways.is_empty(),
+                    "no selected pinned Host authorized Wire {wire}; check operator access:\n{}",
+                    failures.join("\n")
+                );
+                for failure in failures {
+                    eprintln!("Wire gateway unavailable for this lease: {failure}");
+                }
+                let profile = Profile {
+                    base: m.base.clone(),
+                    wire: wire.clone(),
+                    iroh: m.iroh.clone(),
+                    gateways,
+                };
+                ensure!(
+                    control::now()? < profile.expires(),
+                    "Wire authorization expired; rerun wire join"
+                );
                 Request::Join {
-                    profile: Profile {
-                        base: m.base.clone(),
-                        wire: wire.clone(),
-                        iroh: m.iroh.clone(),
-                        gateways,
-                    },
+                    profile,
                     persist: *persist,
                 }
             }

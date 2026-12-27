@@ -2,11 +2,13 @@
 
 pub(crate) mod access;
 pub(crate) mod archive;
+mod keys;
 pub(crate) mod lease;
 mod provision;
 #[cfg(target_os = "linux")]
 pub(crate) mod upgrade;
-pub(crate) use provision::setup;
+pub(crate) use keys::DeployKey;
+pub(crate) use provision::{setup, ssh_uri};
 
 use crate::{
     control,
@@ -39,7 +41,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 pub(crate) struct Enrollment {
     pub base: String,
     pub host: String,
-    pub policy: control::Policy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iroh: Option<Arc<PrivateIroh>>,
 }
@@ -68,24 +69,39 @@ pub fn hydrate(m: &mut Manifest) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn ci_auth() -> bool {
-    std::env::var_os("BASEDEF_DEPLOY_TOKEN").is_some()
-        || std::env::var_os("BASEDEF_GITHUB_AUDIENCE").is_some()
+pub(crate) fn deploy_key_set() -> bool {
+    std::env::var_os("BASEDEF_DEPLOY_KEY").is_some()
+}
+
+pub(crate) fn use_iroh(m: &Manifest) -> Result<bool> {
+    let key = deploy_key_set();
+    match m.control.transport {
+        Some(Transport::Iroh) if !key => {
+            bail!(
+                "control.transport: iroh requires BASEDEF_DEPLOY_KEY; omit control.transport to use SSH or local Docker"
+            )
+        }
+        Some(Transport::Local | Transport::Ssh | Transport::Tailscale) if key => {
+            bail!(
+                "BASEDEF_DEPLOY_KEY requires iroh; omit control.transport or unset the key to use Docker"
+            )
+        }
+        _ => Ok(key),
+    }
 }
 fn docker(host: &Host) -> Result<Command> {
     ensure!(
-        !ci_auth(),
-        "CI Deploy credentials cannot use the bootstrap/admin channel"
+        !deploy_key_set(),
+        "unset BASEDEF_DEPLOY_KEY to use SSH or local Docker"
     );
     let address = host
         .address
         .as_deref()
-        .context("bootstrap requires address: local or an SSH destination")?;
+        .context("set the Host address to an SSH destination or local for local Docker")?;
     let mut cmd = Command::new("docker");
     output::child(&mut cmd);
     if address != "local" {
-        cmd.arg("--host")
-            .arg(format!("ssh://{}", address.trim_start_matches("ssh://")));
+        cmd.arg("--host").arg(ssh_uri(address)?);
     }
     Ok(cmd)
 }
@@ -202,7 +218,7 @@ fn check_iroh_profile(host: &Host, container: &str, expected: &str) -> Result<()
 }
 
 pub(crate) fn upgrade_agents(m: &Manifest, hosts: &[String], offline: bool) -> Result<()> {
-    ensure!(!ci_auth(), "CI Deploy credentials cannot use host upgrade");
+    ensure!(!deploy_key_set(), "Deploy keys cannot use host upgrade");
     let profile = iroh_profile(m)?;
     let activity = Activity::new("Upgrade", Some(hosts.len()));
     for name in hosts {
@@ -404,16 +420,9 @@ fn install(
         "Switchboard exists without its agent; inspect state before using --replace"
     );
     validate_env(env)?;
-    let mut policy = m.control.policy.clone();
-    let admin = control::controller_id()?;
-    policy
-        .controllers
-        .extend(control::admin_policy(&admin).controllers);
-    policy.validate()?;
     let enrollment = Enrollment {
         base: m.base.clone(),
         host: name.into(),
-        policy,
         iroh: m.iroh.clone(),
     };
     let mut archive = tar::Builder::new(Vec::new());
@@ -548,6 +557,13 @@ pub async fn bootstrap(
     replace: bool,
     offline: bool,
 ) -> Result<()> {
+    ensure!(!deploy_key_set(), "Deploy keys cannot bootstrap Hosts");
+    for name in hosts {
+        ensure!(
+            m.hosts[name].address.is_some(),
+            "{name}: bootstrap requires address: local or an SSH destination"
+        );
+    }
     let mut pins = load_pins(m)?;
     let activity = Activity::new("Enroll", Some(hosts.len()));
     for name in hosts {
@@ -556,26 +572,7 @@ pub async fn bootstrap(
         output::note(format_args!("[{name}] enrolling Host"));
         install(m, name, host, env, replace, offline)
             .with_context(|| format!("bootstrap {name}"))?;
-        let mut line = String::new();
-        local(m, name, &Request::Identity, |s| line = s.to_owned()).await?;
-        let parts: Vec<_> = line.split_whitespace().collect();
-        ensure!(
-            parts.len() == 3 && parts[0] == name,
-            "unexpected enrollment response"
-        );
-        if let Some(key) = &host.endpoint {
-            ensure!(key == parts[1], "{name}: pinned control key changed");
-        }
-        if let Some(key) = m.wire.peers.get(name) {
-            ensure!(key == parts[2], "{name}: pinned Wire key changed");
-        }
-        pins.insert(
-            name.clone(),
-            Pins {
-                endpoint: parts[1].into(),
-                wire: parts[2].into(),
-            },
-        );
+        pins.insert(name.clone(), identity(m, name).await?);
         save(&pins_path(m), serde_yaml_ng::to_string(&pins)?.as_bytes())?;
         output::progress(format_args!(
             "[{name}] enrolled; public keys saved to {}",
@@ -587,8 +584,30 @@ pub async fn bootstrap(
     m.validate()
 }
 
+async fn identity(m: &Manifest, name: &str) -> Result<Pins> {
+    let mut line = String::new();
+    local(m, name, &Request::Identity, |s| line.push_str(s)).await?;
+    let mut parts = line.split_whitespace();
+    ensure!(parts.next() == Some(name), "{name}: wrong enrolled Host");
+    let endpoint = parts.next().context("missing control identity")?;
+    let wire = parts.next().context("missing Wire identity")?;
+    ensure!(parts.next().is_none(), "unexpected enrollment response");
+    if let Some(key) = &m.hosts[name].endpoint {
+        ensure!(key == endpoint, "{name}: pinned control key changed");
+    }
+    if let Some(key) = m.wire.peers.get(name) {
+        ensure!(key == wire, "{name}: pinned Wire key changed");
+    }
+    Ok(Pins {
+        endpoint: endpoint.into(),
+        wire: wire.into(),
+    })
+}
+
 async fn local(m: &Manifest, name: &str, req: &Request, mut emit: impl FnMut(&str)) -> Result<()> {
-    let mut cmd = tokio::process::Command::from(docker(&m.hosts[name])?);
+    let mut cmd = tokio::process::Command::from(
+        docker(&m.hosts[name]).with_context(|| format!("Host {name}"))?,
+    );
     if output::active() {
         cmd.stderr(Stdio::piped());
     }
@@ -603,7 +622,8 @@ async fn local(m: &Manifest, name: &str, req: &Request, mut emit: impl FnMut(&st
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
-        .spawn()?;
+        .spawn()
+        .with_context(|| format!("{name}: start Docker CLI"))?;
     let mut stdin = child.stdin.take().unwrap();
     let request = serde_json::to_vec(req)?;
     let mut reader = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -623,8 +643,44 @@ async fn local(m: &Manifest, name: &str, req: &Request, mut emit: impl FnMut(&st
     Ok(())
 }
 
-pub async fn call(m: &Manifest, name: &str, req: &Request) -> Result<()> {
+async fn exchange(
+    m: &Manifest,
+    name: &str,
+    req: &Request,
+    emit: impl FnMut(&str) + Send,
+) -> Result<()> {
     let host = &m.hosts[name];
+    if use_iroh(m)? {
+        let id = host
+            .endpoint
+            .as_deref()
+            .with_context(|| format!("{name}: no pinned endpoint; bootstrap the Host first"))?;
+        return control::call(id, m.iroh.as_deref(), req, emit)
+            .await
+            .with_context(|| format!("Host {name}"));
+    }
+    if let Some(mode) = m.control.transport {
+        ensure!(
+            (mode == Transport::Local) == (host.address.as_deref() == Some("local")),
+            "control transport does not match address for {name}"
+        );
+    }
+    // An SSH alias or Docker context may now point to another Host. Verify
+    // pinned identities before sending any request containing operator data.
+    if host.endpoint.is_some() || m.wire.peers.contains_key(name) {
+        identity(m, name).await?;
+    }
+    local(m, name, req, emit).await
+}
+
+// Wire credentials are private protocol replies, not CLI progress or logs.
+pub(crate) async fn request(m: &Manifest, name: &str, req: &Request) -> Result<String> {
+    let mut reply = String::new();
+    exchange(m, name, req, |s| reply.push_str(s)).await?;
+    Ok(reply)
+}
+
+pub async fn call(m: &Manifest, name: &str, req: &Request) -> Result<()> {
     let operation = lease::operation(req);
     let emit = |line: &str| output::host(name, operation, line);
     match operation {
@@ -639,32 +695,7 @@ pub async fn call(m: &Manifest, name: &str, req: &Request) -> Result<()> {
         }
         _ => {}
     }
-    let mode =
-        m.control
-            .transport
-            .unwrap_or(if host.address.as_deref() == Some("local") && !ci_auth() {
-                Transport::Local
-            } else {
-                Transport::Iroh
-            });
-    match mode {
-        Transport::Iroh => {
-            let id = host
-                .endpoint
-                .as_deref()
-                .with_context(|| format!("{name}: no pinned endpoint; bootstrap the Host first"))?;
-            control::call(id, m.iroh.as_deref(), req, emit)
-                .await
-                .with_context(|| format!("Host {name}"))
-        }
-        Transport::Local | Transport::Ssh | Transport::Tailscale => {
-            ensure!(
-                (mode == Transport::Local) == (host.address.as_deref() == Some("local")),
-                "control transport does not match address for {name}"
-            );
-            local(m, name, req, emit).await
-        }
-    }
+    exchange(m, name, req, emit).await
 }
 
 pub(crate) async fn apply(

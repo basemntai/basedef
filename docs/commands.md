@@ -1,6 +1,6 @@
 # basedef CLI reference
 
-[Docs](README.md) · [Key concepts](key-concepts.md) · [Quick reference](quick-reference.md) · [Manifest](manifest.md) · [Deployments](deployments.md) · [Access scopes](control-and-ci.md)
+[Docs](README.md) · [Key concepts](key-concepts.md) · [Quick reference](quick-reference.md) · [Manifest](manifest.md) · [Deployments](deployments.md) · [Access and CI](control-and-ci.md)
 
 ```text
 basedef [GLOBAL OPTIONS] COMMAND [SUBCOMMAND] [ARGUMENTS] [OPTIONS]
@@ -24,7 +24,7 @@ basedef [GLOBAL OPTIONS] COMMAND [SUBCOMMAND] [ARGUMENTS] [OPTIONS]
 | Trace a request on a single Host | `status`, `logs`, `service exec`, `accessory exec` | [Inspect a time window and a replica](logging.md) |
 | Test a private address | `callsign`, `switchboard routes` | [Cross-Host protocol checks](multi-host.md#test-from-the-actual-callers) |
 | Check public traffic | `ingress sync`, `ingress logs` (`--tunnel` or `--alderson`) | [HTTPS origin](certificates.md) · [Cloudflare](cloudflare.md) · [Load balancer](load-balancers.md) · [Alderson sidecar](ingress.md#experimental-alderson) |
-| Grant access or pair a vault | `auth`, `secrets` | [Controller policy](access-policy.md) · [CI](ci-recipes.md) · [Secret providers](secret-providers.md) |
+| Manage CI keys or pair a vault | `deploy-key`, `secrets` | [CI access](control-and-ci.md) · [Secret providers](secret-providers.md) |
 | Resolve a failed operation | `audit`, `lock`, `prune` | [Incident recovery](recovery.md) · [Retirement](operations.md#move-or-retire-a-workload) |
 
 ## Global options
@@ -44,9 +44,11 @@ basedef [GLOBAL OPTIONS] COMMAND [SUBCOMMAND] [ARGUMENTS] [OPTIONS]
 
 Host, Site and tag filters intersect. They select where a command runs; they don't edit placement or restrict the contents of an applied Manifest. Use `basedef -d prod --host api status api`. Put flags **before** an `exec` command's executable to avoid passing them to the container.
 
+Operators normally use Docker over SSH or the context for `address: local`. `BASEDEF_DEPLOY_KEY` selects pinned iroh on an omitted or explicit `control.transport: iroh`; it is incompatible with explicit Docker transports. Both paths authorize agent operations. Bootstrap, `setup`, Host upgrades and key management require Docker access with the key variable unset. See [control paths](control-and-ci.md#control-paths).
+
 ## Local CLI updates
 
-`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.15.0` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For v0.13.0 or older, [rerun the installer once](upgrading.md#update-the-local-cli). For a Host, use `basedef --host api host upgrade` instead.
+`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.16.0` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For a Host, use `basedef --host api host upgrade` instead.
 
 ## Project and Manifest
 
@@ -55,8 +57,8 @@ Host, Site and tag filters intersect. They select where a command runs; they don
 | `basedef init` | Create the Manifest and parents, `basedef/secrets` (0600), inactive hook samples and Git/Docker ignore rules. Preserve existing files; fail if the Manifest exists. See [project layout](getting-started.md#initialize-a-project). |
 | `basedef manifest` | Print the normalized, merged local Manifest including public pins. Does not fetch a live Host's copy. |
 | `basedef manifest check` | [Lint the selected Manifest](manifest.md#validate-before-deploying) locally. Exits nonzero on error. Commands using a Manifest also validate automatically. No Host, vault or registry access. |
-| `basedef manifest apply` | Admin: send the entire approved Manifest and Host-specific dotenv values to selected enrolled agents. Reconcile Wire, adapters and applicable ingress (including optional `ingress.alderson` sidecar and mount). Sets desired config on the selected Hosts only. Does not create new application Releases. |
-| `basedef setup [service]` | Admin: bootstrap selected Hosts, apply, boot missing accessories only and deploy the selected Service or all Services. Accepts Deploy flags, repeated `--env NAME` and `--offline` for the agent. Not an ordinary redeploy. |
+| `basedef manifest apply` | Send the entire approved Manifest and Host-specific dotenv values to selected enrolled agents. Reconcile Wire, adapters and applicable ingress (including optional `ingress.alderson` sidecar and mount). Sets desired config on the selected Hosts only. Does not create new application Releases. |
+| `basedef setup [service]` | Over Docker, bootstrap selected Hosts, apply, boot missing accessories only and deploy the selected Service or all Services. Accepts Deploy flags, repeated `--env NAME` and `--offline` for the agent. Not an ordinary redeploy. |
 
 `setup api` requires `api` to be assigned to at least one selected Host. A miss fails before enrollment or Apply. The name limits only the **Service** step, not enrollment, Apply or the accessory step. `basedef --host db setup` without a Service name is valid on an accessory-only Host: it boots missing dependencies and keeps existing ones. All forms assume Docker works. For precise ordering use `host setup --yes` or `host bootstrap`, `manifest apply`, `accessory boot` and individual Deploys.
 
@@ -70,7 +72,7 @@ basedef setup api --version v42
 basedef setup api -P --version v42
 ```
 
-Both commands apply configuration and enroll an administrator when creating a new agent. Neither belongs in a Deploy-only job. For an existing Base with code changes only, use `deploy`, not `setup`.
+Both commands bootstrap and apply configuration. Neither works with a Deploy key. For an existing Base with code changes only, use `deploy --skip-apply`, not `setup`.
 
 ## Deploy and build
 
@@ -87,7 +89,7 @@ Both commands apply configuration and enroll an administrator when creating a ne
 
 Build commands select **Services**. `build pull` does not activate the image. For a split pipeline use `build push` in the build job and `deploy -P` in the approved deployment job. `deploy` runs [Manifest Apply](deployments.md#automatic-manifest-apply) once before any build, hooks or rollout. This includes `-P` and `--local-image`. A Service name limits Releases, **not** the Apply recipients. Host filters limit both. `deploy` never bootstraps or reboots accessories.
 
-Use `--skip-apply` for a code-only change. Deploy tokens and GitHub OIDC skip Apply automatically. Other controllers need unscoped admin for Apply; a deploy-scoped controller must pass `--skip-apply`. A failed Apply stops the command, with no fallback to the old settings.
+Use `--skip-apply` for a code-only change, **including in CI with a Deploy key**. The credential does not change the default. A failed Apply stops the command, with no fallback to the old settings.
 
 | Deploy option | Meaning |
 | --- | --- |
@@ -95,7 +97,7 @@ Use `--skip-apply` for a code-only change. Deploy tokens and GitHub OIDC skip Ap
 | `--skip-apply` | `deploy` only. Use installed runtime settings and dotenv values. Still validate the local Manifest and use its selection, build settings and hooks. |
 | `--version TAG` | Explicit Release tag. Without it, use a pinned prebuilt reference when skipping the build, otherwise derive from Git. `setup` does not pass a Service tag override to accessories. |
 | `-P, --skip-push` | Skip **both** build and push. `setup`/`deploy` still pull. Already implicit for `redeploy`, workload `boot`/`reboot` and `build pull`. |
-| `--local-image` | Skip build, push and pull for a Deploy. The image must already exist on every selected Host; requires admin. Also works on `setup`, `redeploy` and workload `boot`/`reboot`. |
+| `--local-image` | Skip build, push and pull for a Deploy. The image must already exist on every selected Host. Also works on `setup`, `redeploy` and workload `boot`/`reboot`. |
 | `--no-cache` | Disable build cache on a real build. No effect on commands that inherently skip builds. |
 
 The shared argument parser rejects `-P` with `--local-image`, and `--no-cache` with either. `build dev`, `build push` and `build deliver` require a build. `build pull` always pulls. For [tag, digest and hook rules](deployments.md), see the deployment guide.
@@ -164,29 +166,29 @@ Services overlap old and new replicas during rollout. Accessories are stop-first
 | `basedef host cloud-init [--yes]` | Write [first-boot user data](opkssh.md#new-vps-with-cloud-init) to `basedef/<base>.<host>.cloud-init.sh` locally. No existing SSH path required. |
 | `basedef host setup [--opkssh] [--yes] [--env NAME] [--replace] [--offline]` | Prepare Docker, then bootstrap the agent and Switchboard without applying or deploying. Remote preparation needs approval for Docker installation, enabling Docker at boot and root-equivalent group access. On `local`, require an existing Engine. [Prerequisites](getting-started.md#prepare-a-remote-host). |
 | `basedef host bootstrap [--opkssh] [--env NAME] [--replace] [--offline]` | Install or start the agent and Switchboard through Docker. `--replace` re-enrolls the Host and recreates both containers, keeping state but interrupting Wire connections. Repeat `--env NAME` for every required exported variable. |
-| `basedef host upgrade [--offline]` | Upgrade running agents to the CLI version sequentially, verifying pins and retaining enrollment, environment and state. Leave a separate Switchboard running. Plan maintenance for the first migration from a combined agent. Requires Docker admin access, not CI Deploy credentials. [Safe procedure](upgrading.md#upgrade-an-enrolled-host). |
+| `basedef host upgrade [--offline]` | Upgrade running agents to the CLI version sequentially, verifying pins and retaining enrollment, environment and state. Leaves a separate Switchboard running. Requires Docker access, not a Deploy key. [Safe procedure](upgrading.md#upgrade-an-enrolled-host). |
 | `basedef host status` | Host and local workload health on selected Hosts. |
 | `basedef host logs` | Agent container output, not system logs. |
 | `basedef status [name]` | Report health for a Service or accessory, or all selected workloads. Inspect the text: a successful query can report `degraded`. |
 | `basedef logs <name>` | Shortcut for current workload logs across matching Hosts. |
-| `basedef wire join [--wire NAME] [--persist] [--yes]` | [Join from this laptop](wire-join.md). Default Wire: `default`. Use `--host api` to select a gateway. Foreground until Ctrl-C, or background with `--persist`. `--yes` approves local machine-wide mappings, listeners and requested startup. Use `--jsonl` for foreground events. |
+| `basedef wire join [--wire NAME] [--persist] [--yes]` | [Join from this laptop](wire-join.md). Request a 12-hour lease on a pinned gateway. Default Wire: `default`; use `--host api` to select the gateway. Run in the foreground or persist and reconnect within the lease. Rerun `join --persist` to renew. `--yes` approves local mappings, listeners and requested startup. Use `--jsonl` for foreground events. |
 | `basedef wire status [--base NAME] [--wire NAME]` | List local sessions and authorized names and ports without reading a Manifest. Local administrator access required. |
 | `basedef wire leave [--base NAME] [--wire NAME]` | Disconnect this Base and Wire and remove managed networking and startup. `--base` works outside the project. |
 | `basedef callsign <name> [--wire NAME]` | Compute nearest addresses locally, one per joined Wire. Use `--wire` to select one and `--host` for an exact placement. Errors without an explicit Callsign. No port means no DNS or TCP target. |
 | `basedef switchboard routes` | Show the installed Wire directory, local ready targets and remote peer assignments. A listed peer isn't a live connection test. |
-| `basedef switchboard logs` | Read the stable Wire networking container's logs. Requires a v0.12.0 or newer agent and `read` covering `@switchboard`. |
-| `basedef ingress sync` | Admin: reconcile the installed proxy, routes, certificates, optional tunnel and optional `ingress.alderson` sidecar and mount on selected ingress Hosts from the **installed** Manifest. Does not upload local YAML edits (use `manifest apply` for those). With [managed DNS](cloudflare.md#manage-public-dns-automatically) enabled this can create or update public A/AAAA records. |
+| `basedef switchboard logs` | Read the stable Wire networking container's logs. |
+| `basedef ingress sync` | Reconcile the proxy, routes, certificates, optional tunnel and optional `ingress.alderson` sidecar and mount on selected ingress Hosts from the **installed** Manifest. Does not upload local YAML edits (use `manifest apply` for those). With [managed DNS](cloudflare.md#manage-public-dns-automatically) enabled this can create or update public A/AAAA records. |
 | `basedef ingress logs [--tunnel]` | Active proxy logs, or `cloudflared` connector logs with `--tunnel`. Conflicts with `--alderson`. |
-| `basedef ingress logs --alderson` | Managed experimental Alderson sidecar logs on selected ingress Hosts. Requires v0.15.0 or newer and `ingress.alderson` in the local Manifest; conflicts with `--tunnel`. [Details](ingress.md#experimental-alderson) |
+| `basedef ingress logs --alderson` | Managed experimental Alderson sidecar logs on selected ingress Hosts. Requires `ingress.alderson` in the local Manifest; conflicts with `--tunnel`. [Details](ingress.md#experimental-alderson) |
 | `basedef audit` | Print the selected Hosts' local audit journals. |
 
-`ingress` commands act on Hosts in `ingress.hosts` after global selectors (`--host`, `--site`, `--tag`) filter them, and require `ingress` to exist in the local Manifest. `ingress logs` variants accept all [log options](#log-options) and use normal protected read access: `read` covering the selected internal component (`@ingress`, `@cloudflared` or `@alderson`). An unscoped `read` grant covers these component names; a `read` grant scoped to an application Service such as `service: api`, or a Deploy-only credential, does not. `manifest apply` and `ingress sync` require unscoped `admin` or Docker admin access. For `ingress.alderson` lifecycle rules and verification, see the [Alderson sidecar guide](ingress.md#experimental-alderson).
+`ingress` commands act on Hosts in `ingress.hosts` after global selectors (`--host`, `--site`, `--tag`) filter them, and require `ingress` to exist in the local Manifest. `ingress logs` variants accept all [log options](#log-options). For `ingress.alderson` lifecycle rules and verification, see the [Alderson sidecar guide](ingress.md#experimental-alderson).
 
 **Agent image:** `host setup`, `host bootstrap`, `host upgrade` and `setup` use `ghcr.io/kush-js/basedef:v<CLI version>`, never `latest`. A failed pull falls back to the running Linux binary or, on macOS and Windows releases, the embedded Linux payload selected by the target Engine architecture. `--offline` skips the pull; `BASEDEF_AGENT_BINARY` selects a specific matching static binary and also bypasses GHCR. These options only change how the agent is obtained. They do not prevent OS package installs, application pulls or other network access. `--local-image` refers to workload images instead.
 
 ### Private SSH options
 
-Use `host access` for access alone, or pass `--opkssh` to `host setup` or `host bootstrap` to also enroll through the resulting route. The [SSH guide](opkssh.md) covers prerequisites and recovery. Select one Host. Use **basedef v0.11.0 or later** for cross-distribution support. `--ssh-user` names an existing account on that image, not the distribution or necessarily the initial SSH user.
+Use `host access` for access alone, or pass `--opkssh` to `host setup` or `host bootstrap` to also enroll through the resulting route. The [SSH guide](opkssh.md) covers prerequisites and recovery. Select one Host. `--ssh-user` names an existing account on that image, not the distribution or necessarily the initial SSH user.
 
 | Option | Meaning |
 | --- | --- |
@@ -233,23 +235,26 @@ basedef --host db accessory exec redis redis-cli ping
 
 | Command | Effect |
 | --- | --- |
-| `basedef auth id` | Print the local public controller ID; creates a private key on first use under `$HOME/.basedef` or `%USERPROFILE%\.basedef` on Windows. No Manifest required. |
-| `basedef auth token [--service NAME] [--ttl SECONDS]` | Mint a signed Deploy token locally. TTL 1–3600, default 600. Omit the Service only for Base-wide Deploy access. **Stdout is a secret**. |
+| `basedef deploy-key create NAME` | Generate one key, register its public part on selected Hosts without a restart, and print the private value once. `NAME` must be a lowercase DNS label. Doesn't overwrite an existing name. **Stdout is a secret**. |
+| `basedef deploy-key list` | List trusted names and public keys on selected Hosts. |
+| `basedef deploy-key revoke NAME` | Remove the named key from selected Hosts. Denies new authorizations; doesn't roll back a Release or invalidate a Wire lease already issued. |
 | `basedef secrets init <vault>` | Run local `deadbolt init` for an explicitly configured Deadbolt vault. Not needed for dotenv or 1Password. |
 | `basedef secrets pair-host` | Pair a Deadbolt device. Select exactly one Host, for example `--host api`. Supply the code on stdin. |
 | `basedef secrets status` | Report Deadbolt state or the installed Host's reference count, never values. |
-| `basedef secrets check` | Admin: resolve installed Host references without printing values. Can contact external providers. |
+| `basedef secrets check` | Resolve installed Host references without printing values. Can contact external providers. |
 | `basedef registry login` | Log the local builder in using the configured `env://` or `dotenv://` password over stdin. |
 | `basedef registry logout` | Log the local Docker client out of the configured registry. |
-| `basedef lock status` | Show each Host's [lock state](deployments.md#if-a-deploy-is-blocked-or-interrupted): unlocked, automatic Deploy with countdown, operation still in progress or manual maintenance. Requires Host-wide read access. |
-| `basedef lock acquire` | Admin: block new changes and Deploys with a persistent maintenance lock per Host. Not a global transaction. |
-| `basedef lock release` | Admin: release a maintenance lock only. Cannot clear an automatic Deploy lock. |
+| `basedef lock status` | Show each Host's [lock state](deployments.md#if-a-deploy-is-blocked-or-interrupted): unlocked, automatic Deploy with countdown, operation still in progress or manual maintenance. |
+| `basedef lock acquire` | Block new changes and Deploys with a persistent maintenance lock per Host. Not a global transaction. |
+| `basedef lock release` | Release a maintenance lock only. Cannot clear an automatic Deploy lock. |
 
-`auth id` and `auth token` run locally. Creating a token does not check its issuer's live grants. `secrets init` also runs locally; `secrets pair-host` is an administrative request to one agent. Follow [Set up Deadbolt](deadbolt.md) for the install order and [hidden invitation input](deadbolt.md#pair-the-host). `secrets status` and `secrets check` inspect the installed configuration, not unsubmitted edits.
+All `deploy-key` commands require existing Docker access by `address`, both verified public pins and `BASEDEF_DEPLOY_KEY` unset. Use `--host`, `--site` or `--tag` to limit the selected Hosts. A key created on one Host doesn't authorize requests to another unless that Host also trusts it.
+
+`secrets init` runs locally; `secrets pair-host` is an administrative request to one agent. Follow [Set up Deadbolt](deadbolt.md) for the install order and [hidden invitation input](deadbolt.md#pair-the-host). `secrets status` and `secrets check` inspect the installed configuration, not unsubmitted edits.
 
 [Automatic Deploy locks](deployments.md#automatic-deploy-locks) need no `lock` commands. `lock acquire` blocks your own mutations too and doesn't prevent an authorized `exec`. Before releasing a maintenance lock, [establish who holds it](recovery.md#use-a-lock-for-maintenance-not-for-deployment).
 
-For `BASEDEF_DEPLOY_TOKEN` / `BASEDEF_GITHUB_AUDIENCE`, see [access and CI](control-and-ci.md). For `BASEDEF_AGENT_BINARY`, see [agent upgrades](upgrading.md). For `BASEDEF_BASE`, `BASEDEF_SERVICE` and `BASEDEF_RELEASE`, see [hook inputs](hooks.md#what-a-hook-receives).
+For `BASEDEF_DEPLOY_KEY`, see [access and CI](control-and-ci.md). For `BASEDEF_AGENT_BINARY`, see [agent upgrades](upgrading.md). For `BASEDEF_BASE`, `BASEDEF_SERVICE` and `BASEDEF_RELEASE`, see [hook inputs](hooks.md#what-a-hook-receives).
 
 ## Aliases
 
@@ -267,8 +272,6 @@ For example, `basedef --host api tail-api --grep timeout` selects the same Host 
 
 ## Automation and internal entry points
 
-These flags require **basedef v0.9.0 or later** on the workstation or runner. Check `basedef --help` and `basedef deploy --help` there. [Upgrading from v0.8.x](upgrading.md#from-v08x-to-v090) doesn't require changing the Manifest or restarting a Host agent.
-
 ```sh
 basedef --json manifest check
 basedef --json --host api deploy api -P --version v42 --skip-apply --dry-run
@@ -278,7 +281,7 @@ basedef --jsonl --host api logs api -n 20 --follow
 
 **Separate stdout and stderr.** Choose one machine format and put it before the command, especially for `exec` and aliases. Only stdout is the protocol. External build tools, SSH, hooks and diagnostics can write to stderr. Don't merge streams with `2>&1`. Use `--non-interactive` alone for a plain human transcript. All three modes close ordinary child stdin; they preserve deliberate inputs such as the Docker login password pipe. Use non-prompting hooks and provision access first.
 
-`secrets init` requires an interactive run. For `secrets pair-host`, select one Host and pipe one fresh code on stdin. A terminal, blank input or EOF fails in unattended mode. Neither output format supplies a confirmation, changes credentials nor broadens permissions. Treat `auth token` results as secrets and logs, `exec`, clear environment values and hook output as potentially sensitive.
+`secrets init` requires an interactive run. For `secrets pair-host`, select one Host and pipe one fresh code on stdin. A terminal, blank input or EOF fails in unattended mode. Neither output format supplies a confirmation, changes credentials nor broadens permissions. Treat `deploy-key create` results as secrets and logs, `exec`, clear environment values and hook output as potentially sensitive.
 
 ### Result and event formats
 
@@ -304,7 +307,10 @@ basedef --jsonl --host api logs api -n 20 --follow
 | `host`, `status` | Responding `host` with `base`, then workload rows with `service`, `state`, `ready`, `replicas`, `release`. Counts and Release are null for `not deployed`. |
 | `wire` | `base`, `wire`, `state`, `host` (gateway), `persistent`, `routes` (name, port and local IP) and optional `reason`. |
 | `route`, `release` | `host` with `address` and `target`, or `state`, `version`, `image` and a `containers` array. |
-| `callsign`, `identity`, `token` | `service` and `address` per endpoint, public `id`, or secret `token` respectively. |
+| `callsign` | `service` and `address` per endpoint. |
+| `deploy_key` | `name`, `hosts` array and private `key`. **Never log this event.** |
+| `deploy_keys` | `host` and `keys`, a map of names to public keys. |
+| `deploy_key_revoked` | `host` and `name`. |
 | `start`, `operation` | Batched changes: `host`, `action`, nullable `service`. `start` is JSONL-only. `operation` includes that Host's `ok`. |
 | `log`, `exec`, `audit` | `host` and `line`. A line is data, not another basedef event. |
 | `progress`, `message` | Descriptive `message`; Host messages include `host`. Unrecognized Host lines are preserved here. |
@@ -315,7 +321,7 @@ Check both process status and the final result. `0` means the command completed,
 
 ### Check readiness, not just command success
 
-Use a read-authorized controller, not a Deploy token. This single-Host check fails for an absent, stopped or degraded Service, or a different Release:
+Use a trusted operator path for this check. This single-Host check fails for an absent, stopped or degraded Service, or a different Release:
 
 ```sh
 basedef --json --host api status api |

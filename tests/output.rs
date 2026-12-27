@@ -167,10 +167,8 @@ fn apply_keeps_output_operator_only_and_non_deploy_commands_do_not_open_sinks() 
         );
         assert!(!String::from_utf8_lossy(&result.stderr).contains("output.otel"));
     }
-    let auth = cli(root, &["auth", "token", "--service", "missing"])
-        .output()
-        .unwrap();
-    assert!(!auth.status.success());
+    let key = cli(root, &["deploy-key", "create", "ci"]).output().unwrap();
+    assert!(!key.status.success() && key.stdout.is_empty());
     assert!(!root.join("logs").exists());
     let result = cli(root, &["manifest", "apply"]).output().unwrap();
     assert!(result.status.success());

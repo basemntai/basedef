@@ -10,8 +10,8 @@ Editing `basedef/basedef.yml` doesn't change a running application. Three differ
 | `basedef init` | Existing project paths | Local starter files only |
 | `basedef manifest check` | Local YAML, optional destination, public pins | Nothing on a Host |
 | `basedef manifest` | Same local inputs | Normalized configuration on stdout |
-| `basedef host bootstrap` | Inventory, enrollment policy, operator identity and selected environment names | Agent resources and trust; public pins on the operator |
-| `basedef host upgrade` | Docker admin access, public pins and CLI version | Running agent image only; preserves enrolled policy, environment and state |
+| `basedef host bootstrap` | Inventory, Docker access and selected environment names | Agent and Switchboard resources and public Host pins |
+| `basedef host upgrade` | Docker access, public pins and CLI version | Running agent image only for a split installation; preserves enrolled environment and state |
 | `basedef manifest apply` | Reviewed configuration and effective dotenv keys | Selected agents' runtime configuration and infrastructure |
 | `basedef deploy api -P --version v42` | Manifest, dotenv keys and tag | Apply across selected Hosts, then release `api` on its selected placements |
 | `basedef deploy api -P --version v42 --skip-apply` | Local selection and tag; installed Host settings | A new `api` Release without applying local changes |
@@ -42,7 +42,7 @@ On Windows, hook sample names end in `.ps1.sample` instead. The secrets template
 
 To put the Manifest under `config/`, start instead with `basedef -c config/app.yml init`. Missing parents are created. Hooks, secrets and public pins stay under `basedef/`. Run commands from the project root. Keep using `-c config/app.yml` for later commands. An existing Manifest is never replaced; a `File exists` error is a reason to inspect it, not to delete it.
 
-Commit the reviewed YAML, non-secret hooks, ignore rules and public enrollment pins. Do not commit [Deploy logs](telemetry.md), `basedef/secrets*`, an agent state directory or the controller's private key. See [activating a hook](hooks.md) and [configuration overlays](destinations.md).
+Commit the reviewed YAML, non-secret hooks, ignore rules and public enrollment pins. Do not commit [Deploy logs](telemetry.md), `basedef/secrets*`, agent state, SSH credentials or Deploy keys. See [activating a hook](hooks.md) and [configuration overlays](destinations.md).
 
 ## Inspect without making a connection
 
@@ -72,7 +72,7 @@ If you omit `api`, Services run in name order. This is not dependency resolution
 
 ## Apply without rebuilding
 
-For a one-step update, `basedef deploy api -P --version v42` applies the Manifest and releases an existing tag. For infrastructure alone, or to inspect configuration before changing containers, use `basedef manifest apply` separately. Deploy tokens and GitHub OIDC use the installed configuration automatically. See [Automatic Manifest Apply](deployments.md#automatic-manifest-apply).
+For a one-step update, `basedef deploy api -P --version v42` applies the Manifest and releases an existing tag. For infrastructure alone, or to inspect configuration before changing containers, use `basedef manifest apply` separately. For an image-only Release that uses installed configuration, pass `--skip-apply` explicitly, even with a Deploy key. See [Automatic Manifest Apply](deployments.md#automatic-manifest-apply).
 
 Suppose you're changing only the API's `LOG_LEVEL`. Add this under `services.api.env.clear` in the [example](examples/basedef.yml), retaining the existing entries:
 
@@ -97,7 +97,7 @@ basedef --host api status api
 basedef --host api logs api -n 20
 ```
 
-Check the application-specific effect. A healthy process alone doesn't prove it uses the new setting. If changing shared Wire membership, routes or peer pins, apply to **all affected Hosts**, not just the one that runs the receiver. For the agent binary alone use [host upgrade](upgrading.md#upgrade-an-enrolled-host). Controller policy, the agent environment and a Host Tailscale port binding require `host bootstrap --replace`, not just Apply.
+Check the application-specific effect. A healthy process alone doesn't prove it uses the new setting. If changing shared Wire membership, routes or peer pins, apply to **all affected Hosts**, not just the one that runs the receiver. For a routine agent-only update use [host upgrade](upgrading.md#upgrade-an-enrolled-host). Changes to the enrolled environment or a Host Tailscale port binding require a planned `host bootstrap --replace`, not just Apply. Manage [Deploy keys](control-and-ci.md) separately via Docker, without recreating either container.
 
 ## Account for partial failure
 

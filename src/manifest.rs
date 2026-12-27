@@ -4,7 +4,7 @@ pub(crate) mod address;
 pub(crate) mod ingress;
 pub(crate) mod tls;
 
-use crate::{control, secrets, wire};
+use crate::{host, secrets, wire};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -71,7 +71,6 @@ pub struct Host {
 #[serde(default, deny_unknown_fields)]
 pub struct Control {
     pub transport: Option<Transport>,
-    pub policy: control::Policy,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -280,6 +279,13 @@ impl Manifest {
                 yaml(&path.with_extension(format!("{dest}.{extension}")))?,
             );
         }
+        ensure!(
+            source
+                .get("control")
+                .and_then(|v| v.get("policy"))
+                .is_none(),
+            "control.policy was removed; use SSH addresses for operators or `basedef deploy-key create NAME` for iroh"
+        );
         Ok(serde_yaml_ng::from_value(source)?)
     }
     pub fn workloads(&self) -> impl Iterator<Item = (&String, &Service)> {
@@ -316,13 +322,10 @@ impl Manifest {
             if let Some(site) = &host.site {
                 ensure!(self.sites.contains_key(site), "{name}: unknown Site {site}");
             }
-            if let Some(address) = &host.address {
-                ensure!(
-                    !address.starts_with('-')
-                        && !address.is_empty()
-                        && !address.contains(char::is_whitespace),
-                    "invalid address for {name}"
-                );
+            if let Some(address) = &host.address
+                && address != "local"
+            {
+                host::ssh_uri(address).with_context(|| format!("invalid address for {name}"))?;
             }
             address::validate(host.public_ips.as_deref())
                 .with_context(|| format!("{name}: invalid public_ips"))?;
@@ -427,17 +430,8 @@ impl Manifest {
                 "registry.server must be a hostname with optional port"
             );
         }
-        self.control.policy.validate()?;
         if let Some(private) = &self.iroh {
             private.validate()?;
-        }
-        for grant in &self.control.policy.controllers {
-            if let Some(name) = &grant.wire {
-                ensure!(
-                    name == "default" || self.wires.contains_key(name),
-                    "controller grant names unknown Wire {name}"
-                );
-            }
         }
         secrets::validate(self)?;
         wire::validate(self)?;

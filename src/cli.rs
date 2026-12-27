@@ -3,7 +3,7 @@
 #[cfg(target_os = "linux")]
 use crate::agent;
 use crate::{
-    build, control, host, laptop,
+    build, host, laptop,
     manifest::{Manifest, Service},
     output, report,
     rpc::{LeaseId, Logs, Request},
@@ -79,7 +79,7 @@ enum Command {
     Deploy {
         #[command(flatten)]
         options: Deploy,
-        /// Use installed settings and secrets. Automatic with Deploy tokens or GitHub OIDC.
+        /// Use installed settings and secrets instead of applying the local Manifest.
         #[arg(long)]
         skip_apply: bool,
         /// Preview image, Apply scope and rollout targets without contacting Hosts or running hooks.
@@ -97,7 +97,7 @@ enum Command {
     /// Build, publish or prefetch an Artifact.
     #[command(subcommand)]
     Build(Build),
-    /// Validate and print the merged Manifest, or apply it as an administrator.
+    /// Validate and print the merged Manifest, or apply it on selected Hosts.
     Manifest {
         #[command(subcommand)]
         action: Option<ManifestAction>,
@@ -145,9 +145,9 @@ enum Command {
     /// Inspect, acquire or release maintenance locks.
     #[command(subcommand)]
     Lock(Lock),
-    /// Print your controller ID or issue a Deploy token.
+    /// Manage full-access iroh Deploy keys over SSH or local Docker.
     #[command(subcommand)]
-    Auth(Auth),
+    DeployKey(host::DeployKey),
     /// Read the selected Hosts' operation journals.
     Audit,
     /// Remove Releases beyond the retention limit.
@@ -252,20 +252,6 @@ enum Secrets {
     Init { vault: String },
 }
 #[derive(Subcommand)]
-enum Auth {
-    /// Print the public controller identity.
-    Id,
-    /// Issue a short-lived credential. Output is secret.
-    Token {
-        /// Restrict the credential to this workload.
-        #[arg(long)]
-        service: Option<String>,
-        /// Lifetime in seconds.
-        #[arg(long, default_value_t = 600)]
-        ttl: u64,
-    },
-}
-#[derive(Subcommand)]
 enum HostCmd {
     /// Install or renew opkssh + Pigeons for one Host, without touching Docker.
     Access(host::access::Login),
@@ -300,7 +286,7 @@ struct Enrollment {
     /// Forward an exported variable to the agent by name. Repeat for multiple variables.
     #[arg(long)]
     env: Vec<String>,
-    /// Replace the agent container and enrollment policy, preserving its state volume.
+    /// Replace the agent and Switchboard, preserving the Host state volume.
     #[arg(long)]
     replace: bool,
 }
@@ -815,17 +801,14 @@ pub async fn run() -> Result<()> {
             }
             return Ok(());
         }
-        Command::Auth(Auth::Id) => {
-            let id = control::controller_id()?;
-            if report::machine() {
-                report::emit(serde_json::json!({"event":"identity","id":id}));
-            } else {
-                println!("{id}");
-            }
-            return Ok(());
-        }
         _ => {}
     }
+    // An old CI job must never accidentally use the runner's Docker context.
+    ensure!(
+        std::env::var_os("BASEDEF_DEPLOY_TOKEN").is_none()
+            && std::env::var_os("BASEDEF_GITHUB_AUDIENCE").is_none(),
+        "BASEDEF_DEPLOY_TOKEN and BASEDEF_GITHUB_AUDIENCE are retired; configure SSH or a full-access BASEDEF_DEPLOY_KEY"
+    );
     let (cli, mut m) = resolve_alias(cli)?;
     if alias {
         report::configure(cli.json, cli.jsonl, cli.non_interactive);
@@ -936,6 +919,7 @@ async fn dispatch(cli: Cli, mut m: Manifest) -> Result<()> {
                     .with_context(|| format!("unknown Service {name}"))?;
                 ensure!(placed(service), "{name}: no matching Hosts");
             }
+            ensure!(!host::use_iroh(&m)?, "setup requires SSH or local Docker");
             let files = secrets::dotenv::prepare(&m, &hosts, cli.destination.as_deref())?;
             host::bootstrap(&mut m, &hosts, &env, false, agent.offline).await?;
             let targets = hosts.iter().map(|h| (h.as_str(), None)).collect();
@@ -963,7 +947,7 @@ async fn dispatch(cli: Cli, mut m: Manifest) -> Result<()> {
             skip_apply,
             dry_run,
         } => {
-            let apply = !skip_apply && !host::ci_auth();
+            let apply = !skip_apply;
             let flow = if dry_run {
                 terminal::heading("deploy plan", &m.base);
                 Flow::Plan { apply }
@@ -1150,18 +1134,7 @@ async fn dispatch(cli: Cli, mut m: Manifest) -> Result<()> {
         }
         Command::Secrets(Secrets::Status) => Request::SecretsStatus,
         Command::Secrets(Secrets::Check) => Request::SecretsCheck,
-        Command::Auth(Auth::Token { service, ttl }) => {
-            if let Some(s) = &service {
-                m.workload(s)?;
-            }
-            let token = control::token(&m.base, service.as_deref(), ttl)?;
-            if report::machine() {
-                report::emit(serde_json::json!({"event":"token","token":token}));
-            } else {
-                println!("{token}");
-            }
-            return Ok(());
-        }
+        Command::DeployKey(op) => return op.run(&m, &hosts).await,
         Command::Lock(op) => Request::Lock(match op {
             Lock::Acquire => Some(true),
             Lock::Release => Some(false),

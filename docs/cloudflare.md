@@ -91,7 +91,7 @@ ingress:
       manage_dns: true
 ```
 
-- **Bootstrap and DNS are independent.** `address` can permanently point to a Tailscale IP or MagicDNS name. The agent never uses that address, your laptop or a CI runner to determine the public record. With `control.transport: iroh`, a Deploy runner uses the public control pins, not SSH.
+- **Operator access and DNS are independent.** The SSH `address` can point to a Tailscale IP, MagicDNS name or SSH alias. The agent never uses that address, your laptop or a CI runner to determine the public record.
 - **Default: one A record per ingress Host per route.** The agent makes a direct HTTPS request to Cloudflare's `/cdn-cgi/trace` from inside its container to discover its outbound IPv4 address. It doesn't send the API token to the discovery endpoint. The observed address must actually accept incoming TCP 443 on this Host. This is **not** guaranteed behind NAT, an exit node, outbound proxy or external load balancer.
 - **Optional override:** `hosts.api.public_ips: [auto4, auto6]` requests both families. `[auto6]` publishes only IPv6. Instead of an `auto4` or `auto6` entry, supply the actual public IP as a string. A literal bypasses discovery for that family. Only enable IPv6 if the agent has IPv6 egress for `auto6` and the inbound IPv6 path works. The list replaces the IPv4 default. Private, Tailscale, loopback and special-use addresses are rejected.
 - **Permissions:** [DNS Edit](#cloudflare-token-permissions) is required even with your own certificate. With `proxied: true`, keep Zone Settings Read and Full (strict). With `proxied: false` the agent publishes DNS-only records, exposing the origin address.

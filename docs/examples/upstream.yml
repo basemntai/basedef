@@ -5,7 +5,6 @@ hosts:
   front: {address: deploy@front}
   api-1: {address: deploy@api-1}
   api-2: {address: deploy@api-2}
-control: {transport: iroh}
 wire: {transport: iroh}
 boot: {limit: 1, wait: 3, drain: 5}
 services:

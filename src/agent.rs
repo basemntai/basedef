@@ -38,7 +38,6 @@ pub struct Context {
     pub network: String,
     pub agent: String,
     pub root: PathBuf,
-    pub policy: control::Policy,
     pub(crate) iroh: Option<Arc<crate::iroh_config::PrivateIroh>>,
     pub http: reqwest::Client,
     pub live: Arc<RwLock<BTreeMap<String, Vec<String>>>>,
@@ -64,7 +63,6 @@ pub(crate) fn test_context(root: &Path) -> Result<Context> {
         agent: "localhost".into(),
         wire: Default::default(),
         root: root.into(),
-        policy: Default::default(),
         iroh: None,
         http: reqwest::Client::new(),
         live: Default::default(),
@@ -91,19 +89,38 @@ impl Context {
             .unwrap_or_default()
     }
     pub fn manifest(&self) -> Result<Manifest> {
-        let v = fs::read(self.root.join("manifest.json"))
-            .context("no Manifest installed; run basedef manifest apply")?;
-        let mut m: Manifest = serde_json::from_slice(&v)?;
-        if secrets::dotenv::needed(&m, &self.host) {
-            let path = secrets::dotenv::snapshot(&self.root, &v);
-            if path.try_exists()? {
-                m.secrets.values = serde_json::from_slice(&fs::read(path)?)?;
-            }
-        }
-        Ok(m)
+        Ok(self.read_manifest()?.0)
     }
 
-    fn store_manifest(&self, m: &Manifest, previous: Option<&Manifest>) -> Result<()> {
+    fn read_manifest(&self) -> Result<(Manifest, Option<PathBuf>)> {
+        let bytes = fs::read(self.root.join("manifest.json"))
+            .context("no Manifest installed; run basedef manifest apply")?;
+        let mut m: Manifest = serde_json::from_slice(&bytes).or_else(|error| {
+            // Only installed pre-0.16 state may contain the retired policy.
+            // Never import it as Deploy keys or rewrite state during a read.
+            let mut old: Value = serde_json::from_slice(&bytes)?;
+            if old
+                .get_mut("control")
+                .and_then(Value::as_object_mut)
+                .and_then(|control| control.remove("policy"))
+                .is_none()
+            {
+                return Err(error);
+            }
+            serde_json::from_value(old)
+        })?;
+        if secrets::dotenv::needed(&m, &self.host) {
+            // Use the original bytes, not a reserialization after migration.
+            let path = secrets::dotenv::snapshot(&self.root, &bytes);
+            if path.try_exists()? {
+                m.secrets.values = serde_json::from_slice(&fs::read(&path)?)?;
+                return Ok((m, Some(path)));
+            }
+        }
+        Ok((m, None))
+    }
+
+    fn store_manifest(&self, m: &Manifest, previous: Option<&Path>) -> Result<()> {
         let encoded = serde_json::to_vec(m)?;
         let snapshot = secrets::dotenv::snapshot(&self.root, &encoded);
         if !m.secrets.values.is_empty() {
@@ -111,12 +128,9 @@ impl Context {
         }
         save(&self.root.join("manifest.json"), &encoded)?;
         if let Some(old) = previous
-            && !old.secrets.values.is_empty()
+            && old != snapshot
         {
-            let obsolete = secrets::dotenv::snapshot(&self.root, &serde_json::to_vec(old)?);
-            if obsolete != snapshot {
-                fs::remove_file(obsolete)?;
-            }
+            fs::remove_file(old)?;
         }
         Ok(())
     }
@@ -159,10 +173,11 @@ impl Context {
         }
         secrets::dotenv::verify(m, &self.host)?;
         let path = self.root.join("manifest.json");
-        let prior = if path.try_exists()? {
-            Some(self.manifest()?)
+        let (prior, snapshot) = if path.try_exists()? {
+            let (old, snapshot) = self.read_manifest()?;
+            (Some(old), snapshot)
         } else {
-            None
+            (None, None)
         };
         if let Some(old) = &prior {
             for (name, _) in old.workloads() {
@@ -202,7 +217,7 @@ impl Context {
             ingress::remove(self).await?;
         }
         if prior.is_some() {
-            self.store_manifest(m, prior.as_ref())?;
+            self.store_manifest(m, snapshot.as_deref())?;
         }
         Ok(())
     }
@@ -315,7 +330,6 @@ pub async fn proxy() -> Result<()> {
 pub(crate) async fn context(switchboard: bool) -> Result<Context> {
     let root = PathBuf::from("/state");
     let enrollment: Enrollment = serde_json::from_slice(&fs::read(root.join("host.json"))?)?;
-    enrollment.policy.validate()?;
     if let Some(private) = &enrollment.iroh {
         private.validate()?;
     }
@@ -331,7 +345,6 @@ pub(crate) async fn context(switchboard: bool) -> Result<Context> {
         prefix,
         base: enrollment.base,
         host: enrollment.host,
-        policy: enrollment.policy,
         iroh: enrollment.iroh,
         root,
         http: reqwest::Client::builder()
@@ -536,6 +549,66 @@ mod tests {
         request(&restarted, apply(&m, BTreeMap::new())).await?;
         assert!(!path.exists());
         assert!(read().is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn old_enrollment_loses_roles_but_keeps_the_installed_secret_snapshot() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let ctx = test_context(tmp.path())?;
+        let old_key = iroh::SecretKey::generate().public();
+        let policy = json!({
+            "controllers": [{"id":old_key, "scopes":["admin"]}],
+            "github": [{"repository":"example/shop"}]
+        });
+        let enrolled: Enrollment = serde_json::from_value(json!({
+            "base":ctx.base, "host":ctx.host, "policy":policy
+        }))?;
+        assert!(serde_json::to_value(enrolled)?.get("policy").is_none());
+
+        let old = serde_json::to_vec(&json!({
+            "base":ctx.base, "hosts":{"edge":{}},
+            "control":{"transport":"iroh","policy":policy},
+            "services":{"worker":{"hosts":["edge"],"artifact":"worker","env":{"secret":["APP_DB"]}}}
+        }))?;
+        let snapshot = secrets::dotenv::snapshot(&ctx.root, &old);
+        save(&ctx.root.join("manifest.json"), &old)?;
+        save(&snapshot, br#"{"APP_DB":"local-test"}"#)?;
+        let restored = ctx.manifest()?;
+        assert_eq!(restored.secrets.values["APP_DB"], "local-test");
+        assert!(control::keys(&ctx)?.is_empty());
+        ctx.apply(&restored).await?;
+        assert_eq!(ctx.manifest()?.secrets.values, restored.secrets.values);
+        assert!(!snapshot.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn partial_key_creation_never_revokes_an_existing_key_of_the_same_name() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let ctx = test_context(tmp.path())?;
+        let existing = iroh::SecretKey::generate().public();
+        let new = iroh::SecretKey::generate().public();
+        let add = |key| Request::AddDeployKey {
+            name: "ci".into(),
+            key,
+        };
+        let remove = |expected| Request::RemoveDeployKey {
+            name: "ci".into(),
+            expected,
+        };
+        request(&ctx, add(existing)).await?;
+        assert!(request(&ctx, add(new)).await.is_err());
+        request(&ctx, remove(Some(new))).await?;
+        let list = request(&ctx, Request::DeployKeys).await?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&list[0])?,
+            json!({"ci":existing})
+        );
+        request(&ctx, remove(None)).await?;
+        request(&ctx, add(new)).await?;
+        request(&ctx, remove(Some(new))).await?;
+        assert!(control::keys(&ctx)?.is_empty());
         Ok(())
     }
 

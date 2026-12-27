@@ -30,7 +30,7 @@ basedef --manifest basedef/basedef.prod.yml manifest check
 
 Success prints `<base>: valid Manifest` and exits zero. On failure the command reports an error and exits nonzero. Fix the reported problem and run the check again. Validate each [destination or standalone file](project-layout.md) you intend to ship; the CLI doesn't scan unrelated YAML files.
 
-**You don't have to remember to run it first.** Commands that use a Manifest, including `deploy`, `setup` and `manifest apply`, validate the entire selected configuration before running hooks, building images or changing Hosts. Naming one Service or Host doesn't skip errors elsewhere. The agent validates the Manifest again on Apply. `init` and `auth id` don't require an existing Manifest.
+**You don't have to remember to run it first.** Commands that use a Manifest, including `deploy`, `setup` and `manifest apply`, validate the entire selected configuration before running hooks, building images or changing Hosts. Naming one Service or Host doesn't skip errors elsewhere. The agent validates the Manifest again on Apply. `init` creates the project without an existing Manifest.
 
 | Check | What it establishes |
 | --- | --- |
@@ -71,7 +71,7 @@ Here `port` enables TCP readiness, not a Wire address. Add `callsign: api` to re
 | `logging` | Service default for Docker `driver` and `options`, and agent `otel` forwarding. A workload's own block replaces the whole default. Accessories don't inherit it. |
 | `boot` | Host batching, drain, stop and retention settings. |
 | `registry` | Optional `server` (hostname with optional port, no scheme), `username` and `password` reference. All three required together. [Registry behavior](deployments.md#registry-access). |
-| `control` | `transport` and `policy.controllers` / `policy.github`. For [laptop access](wire-join.md#give-a-developer-access), a controller can use `scopes: [wire]` with optional `wire`, `service` and `expires`. [Access reference](control-and-ci.md). |
+| `control` | Optional `transport` override for agent commands. Omit for SSH/local Docker by default and pinned iroh when `BASEDEF_DEPLOY_KEY` is set. [Access reference](control-and-ci.md). |
 | `iroh` | Optional [private iroh relay settings](#iroh-relay-settings) for control, Switchboard and laptop iroh connections. Omit to keep public discovery and relay defaults. |
 | `wire` | Common transport for the Base (default `iroh`) and same-Base `peers` pins. [Wire fields](networking.md). |
 | `wires` | Map of additional named Wires, e.g. `{asia: {}, africa: {}}`. The implicit `default` Wire must not be declared here. Named Wires can have [foreign peers](networking.md#connect-two-bases). |
@@ -89,13 +89,21 @@ See [Hosts, Sites and SSH](hosts.md) for inventory examples, privileges and chec
 
 | Field | Meaning |
 | --- | --- |
-| `hosts.<host>.address` | `local` for the operator's Docker context, otherwise an SSH destination such as `deploy@api.ssh.example.org`. Needed for bootstrap and Docker-based control. An enrolled iroh client can use pins alone. |
+| `hosts.<host>.address` | `local` for the current Docker context, otherwise an SSH destination such as `deploy@api.ssh.example.org`. Required for Docker control, bootstrap, Host upgrades and Deploy-key management. An iroh client with a trusted Deploy key uses pinned endpoints instead. |
 | `public_ips` | Only used for [managed Cloudflare records](cloudflare.md#manage-public-dns-automatically). Defaults to `[auto4]`. Supply a nonempty list of public IP literals, `auto4` or `auto6`, at most one source per family. Never inferred from the SSH address. |
 | `site` | Existing key in `sites`; filter with `--site`. |
 | `tags` | List of strings; filter with `--tag`. Default `[]`. |
 | `endpoint` | Pinned iroh control public key. Normally filled from `basedef/<base>.pins.yml`; do not reuse a Wire key. |
 
 Explicit `endpoint` and `wire.peers` entries win over the corresponding saved pins. Filters intersect: `--host api,inference --site lab --tag compute` selects only Hosts satisfying all three predicates. A Service is deployed only on the intersection with its `hosts` list. `manifest apply` sends a complete Manifest to that subset, not a stripped-down Manifest.
+
+## Control transport
+
+Leave `control.transport` unset for most projects. Without `BASEDEF_DEPLOY_KEY`, basedef uses local Docker for `address: local` and Docker over SSH otherwise. Explicit `local` requires a local address; `ssh` and `tailscale` require a non-local address. `tailscale` uses a working SSH destination on an existing tailnet, not a built-in VPN client.
+
+`BASEDEF_DEPLOY_KEY` selects pinned iroh with the transport unset or explicitly set to `iroh`. It doesn't work with explicitly selected Docker transports. Explicit `iroh` requires a key for ordinary agent commands; remove it to use SSH. Bootstrap, Host upgrades and Deploy-key management still use Docker by address, with the key variable unset.
+
+Deploy keys are managed [through Docker](control-and-ci.md#create-list-and-revoke-deploy-keys), not configured in YAML. `wire.transport` independently controls application networking.
 
 ## Services and accessories
 
@@ -128,7 +136,7 @@ Use these fields under `services.<name>` or `accessories.<name>`. No shorthand `
 | `iroh.relays` | Required when `iroh` is present. Nonempty list of HTTPS relay origins, optionally with a port, e.g. `[https://relay.example.org/]`. No userinfo, query, fragment or path other than `/`. |
 | `iroh.ca_pem` | Optional inline public CA certificate PEM bundle. Replaces the embedded public roots for relay TLS, rather than adding to them. Not a path, secret reference or private key. |
 
-This block enables strict relay-only iroh without public endpoint discovery or direct paths. It doesn't select a control or same-Base Wire transport and doesn't replace pins. Install changes at enrollment, not with Apply. See [private iroh](iroh.md#use-your-own-relays) for compatible versions, setup and migration.
+This block enables strict relay-only iroh without public endpoint discovery or direct paths. It doesn't select a control or same-Base Wire transport and doesn't replace pins. Install changes at enrollment, not with Apply. See [private iroh](iroh.md#use-your-own-relays) for relay setup and verification.
 
 ## Wire transport
 
@@ -153,7 +161,7 @@ For a foreign Host use `wires.<wire>.peers.<remote-host>` on a named Wire with i
 | Peer field | Meaning |
 | --- | --- |
 | `base` | Foreign Base name. The peer map key is the foreign Host name. |
-| `key` | That Host's **public** `wire` pin from the foreign `basedef/<base>.pins.yml`, not its control `endpoint` or a controller identity. |
+| `key` | That Host's **public** `wire` pin from the foreign `basedef/<base>.pins.yml`, not its control `endpoint` or a Deploy key. |
 | `imports` | Map of remote Callsign to TCP port, e.g. `{cache: 6379}`. Omit if not calling this peer. |
 | `exports` | List of local receiving Callsigns offered to this specific peer, e.g. `[api]`. Omit if not serving this peer. |
 
@@ -172,7 +180,7 @@ Omit `ingress` for private-only Services. Otherwise set `ingress.hosts`, `ingres
 
 ### Alderson fields
 
-`ingress.alderson` is experimental since v0.15.0 and **off by default**: omit the whole block to disable it. The CLI, agent and Switchboard must be v0.15.0 or newer on every Host receiving the Manifest, even if that Host does not run ingress. [Upgrade existing Hosts before Apply](upgrading.md#from-v014x-to-v0150).
+`ingress.alderson` is experimental and **off by default**. Omit the whole block to disable it.
 
 | Field | Type, default and behavior |
 | --- | --- |

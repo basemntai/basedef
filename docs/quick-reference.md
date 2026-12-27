@@ -19,12 +19,12 @@ Read this as: apply configuration to the Host named `api`, then deploy only the 
 | **Base** | The environment named by `base`, such as `platform-prod`. It can contain many applications and machines. There's no separate `base` command. |
 | **Manifest** | The desired configuration in `basedef/basedef.yml` by default. `basedef manifest` shows the local result, not the live Host settings. |
 | **Destination** | A named overlay selected by `-d`, such as `prod`. It changes the Base only if it changes `base`. |
-| **Host** | One Linux machine running Docker. Its key, such as `api`, is what you pass to `--host`; `address` is how you reach it for enrollment. |
+| **Host** | One Linux machine running Docker. Its key, such as `api`, is what you pass to `--host`; `address` selects the operator's SSH destination or `local` Docker context. |
 | **Site** | A group of Hosts, often a region or provider. Used for `--site` selection and nearby routing, not automatic placement. |
 | **Host tag** | A label such as `compute` used by `--tag` to filter Hosts. Not an image tag or a hardware request. |
 | **Agent** | The container that manages Docker, Releases and health checks for this Base on a Host. [Switchboard](key-concepts.md#switchboard-and-routes) handles private traffic separately. |
-| **Controller** | An operator or automation identity authorized to send commands. The CLI runs on a laptop or CI runner. |
-| **Pin** | A verified public Host identity in `basedef/<base>.pins.yml`. `endpoint` is for iroh control; `wire` is for private traffic. Neither is the controller's private key. |
+| **Deploy key** | A reusable private credential for agent access over pinned iroh. It has Host-admin privileges on the Hosts that trust it. Operators normally use SSH/Docker instead. |
+| **Pin** | A verified public Host identity in `basedef/<base>.pins.yml`. `endpoint` is for iroh control; `wire` is for private traffic. Pins are not credentials. |
 
 ## Applications and versions
 
@@ -77,12 +77,13 @@ These are alternatives, not a script. Examples use the [API and inference Base](
 | `status api` / `logs api -f` | Check current health / follow current Docker logs. `-n` sets lines per container, `-t` adds timestamps. |
 | `service exec api …` | Run a program in the first current replica on each selected Host. |
 | `callsign inference` | Compute an address from local YAML. Doesn't contact the model. |
-| `wire join` / `wire status` / `wire leave` | [Connect a laptop](wire-join.md), list local sessions or disconnect. Use `--wire asia` for a named Wire. `join --persist` reconnects across restarts. |
+| `wire join` / `wire status` / `wire leave` | [Connect a laptop](wire-join.md), list local sessions or disconnect. Use `--wire asia` for a named Wire. `join --persist` reconnects within a 12-hour lease; rerun it to renew. |
 | `switchboard routes` | Inspect the installed private directory on selected agents. Doesn't prove the backend works. |
 | `switchboard logs` | Inspect private DNS and Wire forwarding logs. Add `-f` to follow. |
-| `ingress logs` / `ingress sync` | Read proxy logs (or select `--tunnel` or `--alderson`; never both) / reconcile installed proxy, tunnel and sidecar settings without uploading YAML edits, including public A/AAAA records if `manage_dns` is enabled. `--alderson` needs v0.15.0 or newer and [`ingress.alderson`](ingress.md#experimental-alderson). |
+| `ingress logs` / `ingress sync` | Read proxy logs (or select `--tunnel` or `--alderson`; never both) / reconcile installed proxy, tunnel and sidecar settings without uploading YAML edits, including public A/AAAA records if `manage_dns` is enabled. `--alderson` needs [`ingress.alderson`](ingress.md#experimental-alderson). |
 | `build` / `registry` | Build, push or prefetch images / manage operator registry login. |
-| `auth` / `secrets` | Manage controller credentials / inspect secret sources or [pair a Deadbolt Host](deadbolt.md). `auth token` prints a secret. |
+| `deploy-key create NAME` / `list` / `revoke NAME` | [Manage Deploy keys](control-and-ci.md#create-list-and-revoke-deploy-keys) via SSH/Docker. `create` prints a secret once. |
+| `secrets` | Inspect secret sources or [pair a Deadbolt Host](deadbolt.md). |
 | `audit` / `lock` | Read the Host journal / inspect or change the maintenance lock. A held lock blocks your Deploy too. |
 | `prune` / `service remove` | Delete history beyond retention / delete all Releases of a Service on selected Hosts. Both can remove rollback options. |
 
@@ -92,7 +93,7 @@ These are alternatives, not a script. Examples use the [API and inference Base](
 - `--host api,inference`, `--site lab` and `--tag compute` narrow the target Hosts. Combined filters must all match. They never change placement or permissions.
 - `deploy api -P --version v42 --dry-run` previews the Release targets and the separate Apply scope locally. It doesn't test Host access.
 - `--json` returns a single command result. `--jsonl` streams events, including followed logs. Both imply `--non-interactive`, which by itself keeps text output. [Automation reference](commands.md#automation-and-internal-entry-points)
-- `deploy --skip-apply` keeps installed settings and secrets. Deploy tokens and GitHub OIDC skip Apply automatically. A Service name alone does not narrow the Hosts receiving Apply.
+- `deploy --skip-apply` keeps installed settings and secrets, including when using a Deploy key in CI. A Service name alone does not narrow the Hosts receiving Apply.
 - `-P` (`--skip-push`) skips build **and** push. Hosts still pull. `--local-image` skips the pull as well and requires the image on every selected Engine.
 - `--version` at the top level prints the CLI version. `deploy api --version api-v43` selects an image tag.
 - `app` means `service`, `proxy` means `ingress`, and `details` means `status`. Under `service` or `accessory`, `containers` and `artifacts` mean `releases`.

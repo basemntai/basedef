@@ -497,8 +497,8 @@ pub(crate) async fn replace(
     image: &str,
 ) -> Result<()> {
     ensure!(
-        !super::ci_auth(),
-        "CI Deploy credentials cannot use host upgrade"
+        !super::deploy_key_set(),
+        "Deploy keys cannot use host upgrade"
     );
     ensure!(
         manifest::label(base) && base.len() <= 50 && manifest::label(name),

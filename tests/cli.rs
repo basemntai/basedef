@@ -86,7 +86,7 @@ fn init_creates_a_usable_manifest_and_never_overwrites_local_edits() {
 }
 
 #[test]
-fn init_keeps_project_files_separate_from_the_operator_identity() {
+fn init_prepares_a_private_project_without_creating_an_operator_identity() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let message = ok(basedef(root).arg("init"));
@@ -99,21 +99,15 @@ fn init_keeps_project_files_separate_from_the_operator_identity() {
         "demo: valid Manifest"
     );
 
-    let identity = ok(basedef(root).args(["auth", "id"]));
-    assert_eq!(ok(basedef(root).args(["auth", "id"])), identity);
-    assert!(root.join(".basedef/controller.key").is_file());
-    assert!(!root.join("basedef/controller.key").exists());
     #[cfg(unix)]
-    for folder in ["basedef", ".basedef"] {
-        assert_eq!(
-            fs::metadata(root.join(folder))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
-    }
+    assert_eq!(
+        fs::metadata(root.join("basedef"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
 }
 
 #[test]
@@ -600,7 +594,7 @@ aliases:
 
 #[cfg(unix)]
 #[test]
-fn deploy_preflights_apply_before_hooks_but_not_for_deploy_only_jobs() {
+fn deploy_preflights_apply_before_hooks_for_both_ssh_and_iroh() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     fs::write(
@@ -632,7 +626,7 @@ accessories:
     }
     rejected(
         cli().args(["--host", "edge", "deploy", "api", "-P"]),
-        "no pinned endpoint",
+        "set the Host address",
     );
     rejected(
         cli().args(["--host", "data", "deploy", "-P"]),
@@ -645,14 +639,20 @@ accessories:
     );
     assert!(!root.join("events").exists());
 
-    for auth in ["BASEDEF_DEPLOY_TOKEN", "BASEDEF_GITHUB_AUDIENCE"] {
-        rejected(
-            cli().env(auth, "test-only").args(["deploy", "api", "-P"]),
-            "no pinned endpoint",
-        );
-    }
+    rejected(
+        cli()
+            .env("BASEDEF_DEPLOY_KEY", "not-a-key")
+            .args(["deploy", "api", "-P"]),
+        "missing env-file key DB_PASSWORD",
+    );
     rejected(
         cli().args(["deploy", "api", "-P", "--skip-apply"]),
+        "set the Host address",
+    );
+    rejected(
+        cli()
+            .env("BASEDEF_DEPLOY_KEY", "not-a-key")
+            .args(["deploy", "api", "-P", "--skip-apply"]),
         "no pinned endpoint",
     );
     assert!(!root.join("events").exists());
@@ -730,7 +730,7 @@ accessories:
             reason,
         );
     }
-    assert!(!dir.path().join(".basedef/controller.key").exists());
+    assert!(!dir.path().join(".basedef").exists());
 }
 
 #[test]
@@ -748,42 +748,61 @@ fn host_setup_requires_approval_for_the_selected_remote_hosts() {
 }
 
 #[test]
-fn ci_credentials_do_not_fall_back_to_local_docker_or_ssh() {
+fn deploy_keys_and_retired_credentials_never_fall_back_to_docker() {
     let dir = tempdir().unwrap();
-    for (mode, address) in [("local", "local"), ("ssh", "user@example.test")] {
-        fs::write(manifest_path(dir.path()),format!("base: prod\ncontrol: {{transport: {mode}}}\nhosts: {{node: {{address: {address}}}}}\n")).unwrap();
+    let root = dir.path();
+    for (mode, address) in [
+        ("local", "local"),
+        ("ssh", "deploy@api"),
+        ("tailscale", "api-tail"),
+    ] {
+        fs::write(manifest_path(root), format!("base: prod\ncontrol: {{transport: {mode}}}\nhosts: {{node: {{address: {address}}}}}\n")).unwrap();
         for variable in ["BASEDEF_DEPLOY_TOKEN", "BASEDEF_GITHUB_AUDIENCE"] {
-            let mut cli = basedef(dir.path());
-            rejected(
-                cli.env(variable, "test-only").arg("status"),
-                "cannot use the bootstrap/admin channel",
-            );
-            rejected(
-                basedef(dir.path())
-                    .env(variable, "test-only")
-                    .args(["host", "setup", "--yes"]),
-                "CI Deploy credentials cannot use host setup",
-            );
-            for args in [
-                &["host", "access", "--yes"][..],
-                &["host", "setup", "--opkssh", "--yes"],
-                &["host", "bootstrap", "--opkssh", "--yes"],
-            ] {
-                rejected(
-                    basedef(dir.path()).env(variable, "test-only").args(args),
-                    "CI Deploy credentials cannot configure SSH access",
-                );
-            }
-            rejected(
-                basedef(dir.path()).env(variable, "test-only").args([
-                    "host",
-                    "upgrade",
-                    "--offline",
-                ]),
-                "CI Deploy credentials cannot use host upgrade",
-            );
+            rejected(basedef(root).env(variable, "").arg("status"), "are retired");
+        }
+        let key = || {
+            let mut cmd = basedef(root);
+            cmd.env("BASEDEF_DEPLOY_KEY", "");
+            cmd
+        };
+        rejected(key().arg("status"), "BASEDEF_DEPLOY_KEY requires iroh");
+        rejected(
+            key().args(["host", "setup", "--yes"]),
+            "cannot use host setup",
+        );
+        for args in [
+            &["host", "access", "--yes"][..],
+            &["host", "setup", "--opkssh", "--yes"],
+            &["host", "bootstrap", "--opkssh", "--yes"],
+        ] {
+            rejected(key().args(args), "cannot configure SSH access");
+        }
+        rejected(
+            key().args(["host", "upgrade", "--offline"]),
+            "cannot use host upgrade",
+        );
+        for args in [
+            &["deploy-key", "create", "ci"][..],
+            &["deploy-key", "list"],
+            &["deploy-key", "revoke", "ci"],
+        ] {
+            rejected(key().args(args), "unset BASEDEF_DEPLOY_KEY");
         }
     }
+    fs::write(
+        manifest_path(root),
+        "base: prod\ncontrol: {transport: iroh}\nhosts: {api: {address: deploy@api}}\n",
+    )
+    .unwrap();
+    rejected(
+        basedef(root).arg("status"),
+        "iroh requires BASEDEF_DEPLOY_KEY",
+    );
+    rejected(
+        basedef(root).args(["deploy-key", "create", "ci"]),
+        "verified Host pins",
+    );
+    assert!(!root.join(".basedef").exists());
 }
 
 #[test]

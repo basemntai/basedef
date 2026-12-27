@@ -20,10 +20,11 @@ For Linux cross-architecture offline deployment, set
 A native Linux development build can package its own loader and shared libraries.
 
 A Host needs Linux and Docker Engine (API 1.44 or later), and the operator needs
-Docker CLI access for the initial install. `address: local` uses the current
-Docker context. A remote `address: deploy@host` uses Docker over SSH; the SSH
-account must be able to use Docker. Use a private admin network, not public
-SSH. Docker access, including the agent's socket, is root-equivalent.
+Docker CLI access for bootstrap and normal operator commands. `address: local`
+uses the current Docker context. A remote `address: deploy@api` uses Docker
+over SSH; that account must be able to use Docker. Existing private SSH routes
+and aliases work without opening public port 22. Docker access, including the
+agent's socket, is root-equivalent.
 
 ```sh
 basedef init                          # create basedef/basedef.yml; edit before deploying
@@ -51,15 +52,16 @@ explicit tag in both or a pinned prebuilt reference.
 
 For separate enrollment, use `basedef host bootstrap`, then **commit the
 public pins** in `basedef/<base>.pins.yml` and run `basedef manifest apply`.
-Do not commit the operator key or any token. The agent persists its identity,
+Do not commit private keys or other credentials. The agent persists its identity,
 approved Manifest and journal in the `bd-<base>-state` Docker volume. Use
-`manifest apply` for infrastructure-only changes. An operator `deploy` applies
-once by default. Use `--skip-apply` to retain installed settings. Deploy tokens
-and GitHub OIDC skip Apply: CI may choose a Release, not change mounts, secret
-references or the registry. Use `host upgrade` for code alone. Re-enroll with
-`host bootstrap --replace` for policy or environment changes; pass the required `--env NAME`
-arguments again. The old agent is stopped and replaced; its state volume stays.
-Do not delete the volume to fix a key mismatch. Verify the Host out of band.
+`manifest apply` for infrastructure-only changes. Every `deploy` applies
+once by default, including in CI. Use `--skip-apply` to retain installed
+settings. Routine code-only updates use `host upgrade`. For enrolled environment
+changes or [Switchboard updates](docs/upgrading.md#upgrade-an-enrolled-host), plan
+`host bootstrap --replace` and repeat all required `--env NAME` arguments.
+It replaces the agent and Switchboard, interrupting Wire traffic while keeping
+Host state and pins. Do not delete the volume to fix a key mismatch. Verify
+the Host out of band.
 
 ### HTTPS and Cloudflare
 
@@ -176,16 +178,21 @@ and [Tunnel firewall requirements](https://developers.cloudflare.com/cloudflare-
 
 ### Control credentials and secrets
 
-A remote Host uses its pinned iroh endpoint by default. For GitHub Actions,
-configure `control.policy.github` at enrollment with the exact `repository`,
-`workflow_ref`, `environment`, `audience` and optional `service`. Grant the
-job `id-token: write`, set `BASEDEF_GITHUB_AUDIENCE` to the configured audience
-and run `basedef deploy api -P --version "$GITHUB_SHA"`. Alternatively an
-authorized operator can issue `basedef auth token --service api --ttl 600`;
-deliver its stdout securely as `BASEDEF_DEPLOY_TOKEN`. Neither CI path needs
-an SSH key or Docker access to Hosts. A builder still needs registry push
-access. Push only from protected workflows: a principal able to replace
-application code can access the secrets that application is allowed to read.
+For CI without SSH, an operator uses existing Docker access and verified pins
+to run `basedef --host api deploy-key create ci-api`. This installs the public
+key on the selected Host without a restart and prints the private value once.
+Pass it securely as `BASEDEF_DEPLOY_KEY` to a trusted runner, with the
+approved Manifest and verified pins. For an image-only release use
+`basedef --host api deploy api -P --version "$IMAGE_TAG" --skip-apply`.
+A Deploy key is reusable and root-equivalent on each Host that accepts it,
+not a Service-scoped permission. Keep it out of builds, untrusted jobs,
+command logs and artifacts. Alternatively, bring up your own private
+Tailscale or WireGuard connection and use ordinary authenticated SSH and
+Docker in CI. Network membership alone confers no Docker access.
+
+A builder still needs separate registry push access. Push only from protected
+workflows: a principal able to replace application code can access the secrets
+that application is allowed to read.
 
 **There is no default secret manager.** Omit `secrets` entirely if you don't
 need one. To use a plain dotenv file, create `basedef/secrets` in the project
@@ -233,21 +240,19 @@ Docker build contexts (`.gitignore` and `.dockerignore`).
 
 `setup`, `manifest apply` and an operator `deploy` read only when file keys are
 requested. They reject missing or empty keys before contacting Hosts, and
-send only each Host's effective keys over the authenticated admin channel.
+send only each Host's effective keys over the authorized control path.
 Each agent keeps a separate mode `0600` plaintext snapshot in its state
 volume, not in the Manifest. Protect this volume like the original file.
 To rotate, update the file, run `basedef manifest apply`, then `basedef deploy`.
-Deploy-only CI uses the installed snapshot and needs no local secrets file.
+A prebuilt CI rollout with `--skip-apply` uses the installed snapshot and
+needs no local application secrets file.
 `basedef secrets check` checks the values installed on the selected Hosts.
 
 **Adapters.** `deadbolt://` and `op://` choose Deadbolt and 1Password Connect
 explicitly; `env://NAME` reads the agent's environment, and `file:///path`
 reads a file inside the agent. Other managers can export a dotenv file or
 populate an agent variable or file. `secret://` is only valid when you
-explicitly set `secrets.provider` to `deadbolt` or `1password`. If you
-previously relied on implicit Deadbolt, set that field or use `deadbolt://`.
-Upgrade enrolled Host agents with `basedef host upgrade` before using
-the new Apply payload.
+explicitly set `secrets.provider` to `deadbolt` or `1password`.
 
 For a new Deadbolt vault, configure a `deadbolt://` reference or select
 `secrets.provider: deadbolt`, then use `basedef secrets init production` with
@@ -297,10 +302,9 @@ These terms are used consistently for basedef concepts:
 ## Goals and constraints
 
 - **Single static Rust binary**, lightweight and easy to install.
-- **Host prerequisites: Linux + Docker only** (plus SSH only for initial
-  bootstrap unless the agent is preinstalled via cloud-init/image). No Host
-  packages, systemd units, or kernel modules required. Everything else basedef
-  needs runs as containers it manages.
+- **Host prerequisites: Linux + Docker**, with an existing SSH path for
+  remote operators. basedef's agent and helpers run as containers, not as
+  mandatory Host services.
 - **Vanilla Docker only (Kamal-style):** plain Docker Engine primitives —
   containers, user-defined networks, volumes/bind mounts, labels, env files,
   logs, Status checks, restart policies. **No Docker Compose, no Swarm, no
@@ -308,12 +312,12 @@ These terms are used consistently for basedef concepts:
   directly and implements all Deploy/rollout/routing logic in its own Rust
   code; companion containers are standard images it starts and manages
   (proxy, cloudflared, Tailscale, Deadbolt sidecar).
-- **Control transport**: Deploys/ops can use authenticated **iroh** RPC to the
-  Host agent (no inbound ports) instead of SSH; SSH remains for
-  bootstrap/emergency fallback.
-- **CI without long-lived SSH keys**: ephemeral/scoped Deploy credentials
-  (basedef Deploy tokens, Tailscale ephemeral keys, or OIDC federation) let CI
-  Deploy without private SSH keys on the runner.
+- **Operator control**: Docker locally or over the Host's existing SSH path.
+  No separate basedef user enrollment.
+- **Optional CI over pinned iroh**: reusable Deploy keys authorize basedef
+  operations on the Hosts that accept them, without requiring SSH on the
+  runner or a public control listener. Bootstrap, upgrade and key management
+  stay on the Docker path.
 - Keep normal Docker networking for Service containers (same-host container-to-
   container communication on a project Docker network, like Kamal).
 - **Wire** between Hosts over a configurable transport:
@@ -355,7 +359,7 @@ secret injection.
 ```mermaid
 flowchart TB
   subgraph OP["Operator / CI / Developer"]
-    CLI["basedef CLI<br/>laptop or CI runner<br/>Manifest, control key, ephemeral Deploy token or OIDC"]
+    CLI["basedef CLI<br/>laptop or CI runner<br/>Manifest, public pins, Docker access or Deploy key"]
     MAN["Manifest (YAML)<br/>Base: Sites, Hosts, Services,<br/>Accessories, Ingress, Wire, Secrets, Control"]
     BUILD["Artifact build<br/>local or remote builder"]
     REG["Registry<br/>Artifacts"]
@@ -409,7 +413,7 @@ flowchart TB
   CLI --> MAN
   CLI -->|"basedef build push"| BUILD
   BUILD --> REG
-  CLI <-->|"iroh control RPC over QUIC<br/>or SSH bootstrap / fallback"| AG1
+  CLI <-->|"Docker locally or over SSH<br/>or pinned iroh with Deploy key"| AG1
   CLI -.->|"control"| AG2
   CLI -.->|"control"| AG3
   REG -.->|"pull Artifact on Deploy"| AG1
@@ -475,10 +479,8 @@ The diagram shows the planes: control (CLI/CI to Host agents), build/registry
 
 - One **native Rust executable per platform**. Static Linux builds support these roles:
   - `basedef` — operator CLI on the workstation/CI: reads the Manifest,
-    connects to Host agents over the configured control transport (iroh RPC
-    or SSH), drives the Docker Engine API on Linux Hosts using plain Docker
-    containers (no Compose/Swarm, no Host `docker` CLI required), orchestrates
-    Deploys.
+    contacts the agent through Docker locally or over SSH, or through pinned
+    iroh with a Deploy key. Orchestrates Deploys without Compose or Swarm.
   - `basedef agent` — runs as a container on each Host with
     `--restart unless-stopped`, owns control, health and Deploy state.
   - `basedef internal-switchboard` — keeps DNS and Wire connections live in
@@ -488,60 +490,45 @@ The diagram shows the planes: control (CLI/CI to Host agents), build/registry
 - Both components use the Docker socket and project networks. Switchboard
   owns the private bridge and any Host Tailscale port binding. Mounting
   `/var/run/docker.sock` is root-equivalent on the Host — accepted tradeoff.
-- No Host-level installs or daemons. SSH (or cloud-init/preinstalled agent)
-  is used for bootstrap/inspection.
+- The agent is not a Host-level daemon. Remote Docker commands, including
+  bootstrap, upgrades and key management, use the existing SSH path.
 - A **Site** is a logical grouping of Hosts by location or provider; a Base
   can contain multiple Sites. Sites inform placement/grouping and future
   locality-aware behavior; exact Manifest schema TBD.
 
 ### Control transport and CI authentication
 
-Deploys do not have to use SSH keys:
+- **Docker for operators:** without a Deploy key, use the current Docker
+  context for `address: local`, or Docker over SSH to the remote `address`.
+  SSH host-key verification and Docker permissions are the authorization
+  boundary. A separate operator identity or enrollment is not required.
+- **Pinned iroh for CI:** `BASEDEF_DEPLOY_KEY` selects iroh when
+  `control.transport` is omitted or explicitly `iroh`. For regular commands,
+  explicit `iroh` requires the key. Forced `local`, `ssh` or `tailscale`
+  cannot use it. A denial does not trigger a fallback to Docker or SSH.
+  Deploy keys authorize basedef operations including Apply, locks, logs,
+  exec, rollback and local-image releases. They do not replace Docker access
+  for `setup`, `host setup`, `host bootstrap`, `host upgrade` or key management.
+  That separation is not a sandbox: Apply can make lasting changes on a Host.
+- **Key lifecycle:** an existing Docker operator installs the public half
+  using `deploy-key create NAME`, and can inspect names or remove access with
+  `deploy-key list` and `deploy-key revoke NAME`. A key is trusted only on
+  the Hosts that accept it. Revocation denies new access there; it does not
+  undo changes or cancel issued Wire leases.
+- **Independent Wire:** `wire join` and `wire join --persist` obtain a 12-hour
+  Wire-only credential via authorized Docker or Deploy-key access to a pinned
+  gateway. They then connect directly to the pinned gateway over iroh for
+  TCP Callsigns on the selected Wire, including imports, not arbitrary
+  forwarding. A normal `deploy` does not join any Wire. Host control pins,
+  Host Wire pins, Deploy keys and vault keys are separate.
+- **Runner-managed private access:** CI can instead establish its own
+  Tailscale or WireGuard route with ephemeral credentials and use authorized
+  SSH and Docker. basedef does not vend or join that network for CI. To keep
+  basedef iroh traffic off public discovery and relays, opt into
+  [private iroh relays](docs/iroh.md#use-your-own-relays).
 
-- **iroh control RPC (preferred):** the Host agent embeds an iroh endpoint and
-  serves an authenticated, versioned RPC protocol over QUIC streams — Deploy
-  orchestration, **Status**/log streaming, exec/shell streams, config/env
-  upload, secret-reference resolution, audit events. The CLI/CI holds an iroh
-  controller key (EndpointID); Host agents allowlist authorized controller
-  keys with scopes (deploy-only, read-only, exec) and audit the actor.
-  End-to-end encrypted, no inbound ports, NAT traversal/relay included.
-- **Bootstrap:** installing the agent container still needs an initial channel:
-  SSH (current default), cloud-init/user-data, a preinstalled image, or a
-  one-line `docker run` with an enrollment token. After enrollment, Deploys run
-  over iroh and SSH can be closed or kept only for emergency admin (e.g. via
-  Tailscale). Enrollment pins the agent and controller public keys; a
-  short-lived pairing code/enrollment token approves new controllers.
-- **CI credentials without SSH keys:**
-  1. **basedef ephemeral Deploy tokens** (Tailscale-ephemeral-key analog):
-     an operator/trusted device mints a short-lived, scoped token (Base
-     and/or Service, deploy-only, expiry, limited uses). CI generates an
-     ephemeral iroh controller key in the job and uses the token to
-     authorize/register it with Switchboard/Host agents; nothing long-lived
-     persists on the runner. Revocation/rotation are handled by expiry and
-     key removal.
-  2. **GitHub Actions OIDC federation (no stored credential):** CI requests a
-     GitHub OIDC JWT; basedef/Switchboard verifies issuer/repository/workflow/
-     environment and issues a short-lived Deploy capability bound to the CI's
-     ephemeral key. Best security if a trust endpoint is reachable.
-  3. **Tailscale ephemeral auth key (existing approach):** CI joins the
-     tailnet with an ephemeral key (`TS_AUTHKEY`) and Deploy traffic runs over
-     Tailscale node identity/ACLs; basedef can support a Tailscale control
-     mode (or agents reachable over the tailnet) so no SSH keys live on CI.
-     Keeps Tailscale in the Deploy path as an optional choice.
-  4. **SSH certificates (if staying on SSH):** short-lived CA-signed SSH user
-     certificates scoped to a deploy user/forced command instead of private
-     keys; requires a CA issuer.
-  5. **Pull-based Deploy (future alternative):** CI only pushes the Artifact
-     and a signed desired-state pointer to the registry/Switchboard; Host
-     agents watch and reconcile, so CI needs no Host credentials at all. Needs
-     a reconciliation loop and coordination for multi-Host rolling Deploys.
-- **Transport independence:** control transport is separate from the Wire
-  transport (`iroh | ssh | tailscale`, exact Manifest schema TBD). Start with
-  Deploy/Status/logs/config RPC over iroh; keep SSH for bootstrap/emergency
-  and interactive PTY until RPC exec matures.
-- Keep control keys separate from Wire keys and Deadbolt vault keys (least
-  privilege). Pin each agent's EndpointID at enrollment (via
-  Switchboard/Manifest) so the CLI verifies the intended Host.
+Pull-based reconciliation from the registry remains a possible design
+alternative, not a supported way to Deploy.
 
 ## Agent responsibilities
 
@@ -582,10 +569,9 @@ necessarily all in the first milestone.
 
 ### Intentional differences from Kamal
 
-- Hosts require Docker already installed (SSH only for initial agent bootstrap
-  unless preinstalled via cloud-init/image/enrollment); basedef does not
-  install Docker or Host packages. `host bootstrap`/doctor validates
-  prerequisites and prepares basedef state/agent instead of installing Docker.
+- `host bootstrap` uses an existing Docker Engine and does not install Host
+  packages. Optional `host setup` can prepare a supported Linux Host over
+  SSH with explicit authorization.
 - The selected proxy replaces kamal-proxy and stays in front of Services even with
   Cloudflare Tunnel.
 - Closed-ports posture by default; Service containers never publish Host ports.
@@ -613,10 +599,10 @@ it does not undo successful Deploys on other Hosts.
 
 Adopt Kamal's push-from-anywhere model:
 
-- Everything is driven by the basedef binary + repo Manifest + secrets. No
-  server-side CI/control plane is required; the same command works from a
-  laptop, GitHub Actions, or any CI runner with control access (iroh key/token
-  or SSH) to Hosts and registry credentials.
+-- Everything is driven by the basedef binary, repo Manifest and chosen secret
+  sources. No hosted authentication is required. The same command works from
+  a laptop or trusted CI runner with operator Docker access or a Deploy key.
+  Registry push and pull credentials are separate.
 - **`basedef deploy` (single command, default):**
   1. Determine the Release tag (Kamal parity: git SHA, dirty suffix when the
      worktree is uncommitted, explicit override).
@@ -781,9 +767,10 @@ these transports apart from the explicit WireGuard UDP exception.
 
 The Manifest contains references, not secret values. At container creation
 the agent resolves explicit adapters or reads the approved env-file snapshot.
-A Deploy-only CI job receives neither the vault nor a general-purpose API to
-resolve secrets. Application code and anyone with Docker access can still
-read credentials available to that application.
+A prebuilt CI job with `--skip-apply` uses installed references and does not
+need the vault or local application secret files. Application code and
+anyone with Docker access or a Deploy key can still access credentials
+available to the application. A Deploy key is not a secrets boundary.
 
 ### How secrets reach containers (Kamal comparison)
 
@@ -932,16 +919,14 @@ load balancer can be a separate Host listed only under `ingress.hosts`.
 - Services explicitly opt into a stable Callsign identity; Switchboard is the
   communications directory, service discovery, and routing control plane.
 - Rust single static binary; CLI and agent are the same binary.
-- Hosts are Linux machines requiring only Docker (SSH only for initial
-  bootstrap unless preinstalled); all companion services (proxy, cloudflared,
-  Tailscale container, Deadbolt sidecar) run as plain Docker containers.
+- Hosts are Linux machines running Docker. Remote operator access uses SSH;
+  companion services (proxy, cloudflared, Tailscale container, Deadbolt
+  sidecar) run as plain Docker containers.
 - Vanilla Docker only: no Docker Compose, no Swarm, no Kubernetes, no external
   orchestrator; basedef implements all Deploy/rollout/routing code in its own
   Rust binary using plain Docker Engine primitives.
-- Control transport is pluggable: authenticated iroh RPC preferred for
-  Deploys; SSH retained for bootstrap/emergency fallback.
-- CI Deploy auth without SSH keys: basedef ephemeral Deploy tokens; Tailscale
-  ephemeral keys and GitHub OIDC as alternatives.
+- Operator control uses Docker locally or over SSH. CI can use the same path
+  or opt into reusable Deploy keys for pinned iroh control without SSH.
 - One Wire transport selected per Base from iroh / wireguard / tailscale;
   Tailscale additionally selectable as userspace container or Host Tailscale.
 - One ingress proxy per Base: Caddy by default, HAProxy by explicit selection.
@@ -961,12 +946,8 @@ load balancer can be a separate Host listed only under `ingress.hosts`.
 - Manifest file paths/naming and exact YAML schema (destination overlays,
   sites/hosts/services, control/ingress/wire/secrets blocks, roles/tags,
   secret file layout).
-- Control RPC protocol design/versioning (Deploy/Status/logs/exec streaming,
-  PTY handling), authorization scopes, enrollment/pairing UX, ephemeral Deploy
-  token format/expiry/revocation, Switchboard's role in trust and OIDC
-  verification, and bootstrap-without-SSH flow.
-- Tailscale control-transport mode details (using existing tailnet ACLs vs
-  basedef scopes; ephemeral auth key workflow).
+- Control RPC protocol versioning and streaming ergonomics, including PTY
+  handling.
 - Switchboard implementation (directory storage/protocol, routing table
   format/ownership, DNS mechanism for Service names inside containers,
   internal domain suffix).

@@ -1,4 +1,5 @@
-//! Only Release operations are available to scoped CI credentials. Manifest changes are administrative.
+//! SSH and authenticated iroh operators share the same Host operations.
+//! Only the private Docker socket path can manage iroh Deploy keys.
 
 #[cfg(target_os = "linux")]
 pub(crate) mod lease;
@@ -51,6 +52,21 @@ pub enum LeaseAction {
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Request {
     Identity,
+    DeployKeys,
+    AddDeployKey {
+        name: String,
+        key: iroh::PublicKey,
+    },
+    RemoveDeployKey {
+        name: String,
+        expected: Option<iroh::PublicKey>,
+    },
+    WireJoin {
+        base: String,
+        wire: String,
+        gateway: iroh::EndpointId,
+        subject: iroh::EndpointId,
+    },
     Apply {
         manifest: Arc<Manifest>,
         dotenv: secrets::dotenv::Values,
@@ -117,34 +133,33 @@ impl Request {
         )
     }
 
-    pub fn scope(&self) -> (&'static str, Option<&str>) {
-        match self {
-            Self::Locked { request, .. } if request.lockable() => request.scope(),
-            Self::DeployLock {
-                service: Some(service),
-                ..
+    pub(crate) fn operator_action(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::DeployKeys | Self::AddDeployKey { .. } | Self::RemoveDeployKey { .. } => {
+                return None;
             }
-            | Self::Deploy {
-                service,
-                local: false,
-                ..
-            }
-            | Self::Accessory {
-                service,
-                local: false,
-                ..
-            }
-            | Self::Pull { service, .. } => ("deploy", Some(service)),
-            Self::Logs { service, .. } | Self::History(service) => ("read", Some(service)),
-            Self::Status(name) => ("read", name.as_deref()),
-            Self::Exec { service, .. } => ("exec", Some(service)),
+            Self::Locked { request, .. } if request.lockable() => return request.operator_action(),
+            Self::Locked { .. } => return None,
+            Self::Apply { .. } => "apply",
+            Self::DeployLock { .. } | Self::Lock(Some(_)) => "lock",
+            Self::Deploy { .. } | Self::Accessory { .. } | Self::Pull { .. } => "deploy",
+            Self::Rollback { .. } => "rollback",
+            Self::Lifecycle { .. } => "lifecycle",
+            Self::Prune(_) => "prune",
+            Self::Exec { .. } => "exec",
+            Self::Pair(_) => "pair",
+            Self::Ingress => "ingress",
+            Self::WireJoin { .. } => "wire",
             Self::Identity
+            | Self::Logs { .. }
+            | Self::History(_)
+            | Self::Status(_)
             | Self::Audit
             | Self::Routes
             | Self::Lock(None)
-            | Self::SecretsStatus => ("read", None),
-            _ => ("admin", None),
-        }
+            | Self::SecretsStatus
+            | Self::SecretsCheck => "read",
+        })
     }
 }
 
@@ -280,6 +295,37 @@ pub async fn run(ctx: &Context, req: Request, out: Sender<String>) -> Result<()>
             let id = control::agent_id(ctx)?;
             let peer = wire::identity(ctx).await?;
             return send(&out, format!("{} {id} {peer}", ctx.host)).await;
+        }
+        Request::DeployKeys => {
+            return send(&out, serde_json::to_string(&control::keys(ctx)?)?).await;
+        }
+        Request::AddDeployKey { name, key } => {
+            ensure!(crate::manifest::label(name), "invalid Deploy key name");
+            let _guard = ctx.gate.lock().await;
+            control::add_key(ctx, name, *key)?;
+            return audit(ctx, &format!("added Deploy key {name}"));
+        }
+        Request::RemoveDeployKey { name, expected } => {
+            ensure!(crate::manifest::label(name), "invalid Deploy key name");
+            let _guard = ctx.gate.lock().await;
+            // Roll back only our own public key on a partial multi-Host create.
+            if let Some(key) = expected
+                && control::keys(ctx)?.get(name) != Some(key)
+            {
+                return Ok(());
+            }
+            control::remove_key(ctx, name)?;
+            return audit(ctx, &format!("revoked Deploy key {name}"));
+        }
+        Request::WireJoin {
+            base,
+            wire,
+            gateway,
+            subject,
+        } => {
+            let credential = wire::join::authorize(ctx, base, wire, *gateway, *subject)?;
+            audit(ctx, &format!("authorized Wire join {wire}"))?;
+            return send(&out, credential).await;
         }
         Request::Lock(None) => {
             let status = if lock_path.try_exists()? {

@@ -20,13 +20,13 @@ flowchart TD
     A2 -->|private HTTP| S2[api replica on api-2]
 ```
 
-Save the following as `basedef/basedef.yml`. Replace the SSH destinations, domain, email and registry repository. The SSH names can be private Tailscale names; they need to work for bootstrap, not public HTTPS. The same `api` image must serve HTTP on `0.0.0.0:3000` and return 200 on `/health` on both machines.
+Save the following as `basedef/basedef.yml`. Replace the SSH destinations, domain, email and registry repository. The SSH names can be private Tailscale names; they are for operator access, not public HTTPS. The same `api` image must serve HTTP on `0.0.0.0:3000` and return 200 on `/health` on both machines.
 
 [Download upstream.yml](examples/upstream.yml)
 
 `upstream_only: true` is a placement guard. `manifest check` rejects any Service or accessory on an ingress Host, a missing backend Callsign, non-iroh Wire transport, a Tunnel connector or an effective Deadbolt dependency on the ingress Host. Use `dotenv://` for a Cloudflare token on that Host. Backend Hosts can still use Deadbolt. The guard doesn't delete old containers or police unrelated Docker projects. Omit it for mixed placement or companion containers.
 
-Since v0.15.0, `upstream_only` also supports the experimental [Alderson sidecar](ingress.md#experimental-alderson). The sidecar runs alongside HAProxy without network access, Host ports or the Docker socket. `front` still runs **no application containers** and follows the same metadata-only and fail-open rules.
+`upstream_only` also supports the experimental [Alderson sidecar](ingress.md#experimental-alderson). The sidecar runs alongside HAProxy without network access, Host ports or the Docker socket. `front` still runs **no application containers** and follows the same metadata-only and fail-open rules.
 
 **Bring up the backends first.** With Docker installed, SSH destinations verified and `v42` pushed to the registry, enroll every Host and review the public pins. Keep credentials for pulling private images on the backend Hosts.
 

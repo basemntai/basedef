@@ -2,7 +2,7 @@
 
 [Docs](README.md) · [Commands](commands.md) · [Troubleshooting](troubleshooting.md)
 
-Start from a trusted checkout. Confirm `-c`, `-d`, `--site`, `--host` and `--tag` before touching a Host. The examples assume the [multi-Host Manifest](examples/basedef.yml) has been adapted and installed as `basedef/basedef.yml` in an application repository.
+Start from a trusted checkout and use an existing [authorized control path](access-policy.md): Docker locally or over SSH, or a Deploy key over pinned iroh. Deploy keys are root-equivalent on the Hosts that accept them. Confirm `-c`, `-d`, `--site`, `--host` and `--tag` before touching a Host. The examples assume the [multi-Host Manifest](examples/basedef.yml) has been adapted and installed as `basedef/basedef.yml` in an application repository.
 
 For a live incident, [trace a request with logs and exec](logging.md) or [determine what actually happened after a failed change](recovery.md). For a new basedef version, follow the [agent upgrade guide](upgrading.md).
 
@@ -20,7 +20,7 @@ basedef --host api audit
 
 Verify the path users take. Check a private endpoint **from a caller container on the same Wire** and an HTTPS endpoint from outside if one is configured. A reachable proxy, a healthy tunnel or a resolved Callsign alone is insufficient. Compare a nearest address such as `cache.wire:6379` with the exact `cache.db.wire:6379` to isolate a placement. `basedef callsign redis` computes addresses; `basedef --host api switchboard routes` shows the caller Host's installed routes.
 
-For Wire diagnostics, `basedef --host api switchboard logs -n 40` needs `read` covering `@switchboard`. An unreachable control agent doesn't mean Switchboard stopped forwarding. [Inspect both containers](recovery.md#when-the-agent-itself-is-offline) before restarting anything. A routine `host upgrade` leaves a separate Switchboard running; the first migration from a combined agent and `host bootstrap --replace` require a maintenance window.
+For Wire diagnostics, use `basedef --host api switchboard logs -n 40`. An unreachable agent doesn't mean Switchboard stopped forwarding. [Inspect both containers](recovery.md#when-the-agent-itself-is-offline) before restarting anything. A routine `host upgrade` leaves a separate Switchboard running; `host bootstrap --replace` requires a maintenance window.
 
 ## Logs and non-interactive execution
 
@@ -35,7 +35,7 @@ basedef ingress logs --alderson -n 40
 basedef --host db accessory exec redis redis-cli ping
 ```
 
-Use `--tunnel` only with Cloudflare Tunnel. Use `--alderson` on v0.15.0 or newer when `ingress.alderson` is enabled in local YAML; `--alderson` and `--tunnel` conflict. Like `ingress logs`, both use normal protected `read` access covering their internal component (`@ingress`, `@cloudflared` or `@alderson`; an unscoped `read` grant covers them). In proxy logs with Alderson enabled, check error/fail-open reasons and HAProxy `alderson=` outcomes alongside `ingress logs --alderson` and real requests; see [Alderson verification](ingress.md#verify-logs-and-actual-traffic). `host logs` means the agent container, not the Host journal. Docker stdout and stderr from the current replicas are prefixed with Host and container. Following attaches to the containers selected at command start; reconnect after a rollout. Use bounded output before following. `--grep` is a case-sensitive substring filter, not a regex. Scrub private values before sharing logs.
+Use `--tunnel` only with Cloudflare Tunnel. Use `--alderson` when `ingress.alderson` is enabled in local YAML; `--alderson` and `--tunnel` conflict. In proxy logs with Alderson enabled, check error/fail-open reasons and HAProxy `alderson=` outcomes alongside `ingress logs --alderson` and real requests; see [Alderson verification](ingress.md#verify-logs-and-actual-traffic). `host logs` means the agent container, not the Host journal. Docker stdout and stderr from the current replicas are prefixed with Host and container. Following attaches to the containers selected at command start; reconnect after a rollout. Use bounded output before following. `--grep` is a case-sensitive substring filter, not a regex. Scrub private values before sharing logs.
 
 `exec` runs on the first current replica **on each selected Host**. It is non-interactive, returns stdout on success and reports failure status without forwarding stderr. Put basedef flags before the command; trailing arguments belong to the executable. Do not use `exec` to print secret values or run a one-time migration across all Hosts by mistake.
 

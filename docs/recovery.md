@@ -6,7 +6,7 @@ The CLI reported an error. Is the old Release still serving? That depends on **w
 
 ## Establish what is serving
 
-Use the same checkout, Base, destination and filters as the failed command. This example uses the adapted [production overlay](examples/basedef.prod.yml), where the API runs on Host `api`. Use a controller with Host-wide `read`, not a Deploy-only credential.
+Use the same checkout, Base, destination and filters as the failed command. This example uses the adapted [production overlay](examples/basedef.prod.yml), where the API runs on Host `api`. Use an existing [authorized control path](access-policy.md). If the agent cannot answer, use the authorized Docker path to inspect its container rather than retrying the failed command.
 
 ```sh
 basedef -d prod --host api lock status

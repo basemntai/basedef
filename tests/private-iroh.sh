@@ -35,15 +35,21 @@ old_image=
 
 docker() { "${local_env[@]}" docker "$@"; }
 enroll() { local project=$1; shift; (cd "$work/$project" && "${local_env[@]}" "$bin" "$@"); }
-op() { local project=$1; shift; docker exec -w "/projects/$project" "$runner" /basedef "$@"; }
 lap() { docker exec -w /project "$laptop" "$@"; }
-ci() {
-    docker exec -i -w /projects/api -e HOME=/ci "$runner" sh -ec '
-        read -r BASEDEF_DEPLOY_TOKEN
-        export BASEDEF_DEPLOY_TOKEN
+
+# Use stdin, never argv, container configuration or a shared operator home.
+remote() {
+    local container=$1 dir=$2
+    local -n credential=$3
+    shift 3
+    docker exec -i -w "$dir" "$container" sh -ec '
+        read -r BASEDEF_DEPLOY_KEY
+        export BASEDEF_DEPLOY_KEY
         exec /basedef "$@"
-    ' sh "$@" <<<"$token"
+    ' sh "$@" <<<"$credential"
 }
+op() { local project=$1; shift; remote "$runner" "/projects/$project" "${project}_key" "$@"; }
+developer() { remote "$laptop" /project laptop_key "$@"; }
 
 cleanup() {
     local result=$? base filter ids
@@ -145,7 +151,6 @@ docker image rm "$artifact:relayed" >/dev/null
 docker run -d --pull=never --name "$laptop" --label "$fixture" --network "$api_net" \
     --user 0:0 -e HOME=/root -v "$bin:/basedef:ro" -v "$work/api:/project:ro" \
     --entrypoint sleep redis:7-alpine 3600 >/dev/null
-laptop_id=$(lap /basedef auth id)
 profile() {
     local url=$1; shift
     # Port 8442 deliberately has no listener. The explicitly configured
@@ -159,17 +164,12 @@ profile() {
 cat >"$work/api.yml" <<EOF
 base: $api_base
 hosts: {api: {address: local}}
-control:
-  transport: iroh
-  policy:
-    controllers: [{id: '$laptop_id', scopes: [wire], wire: lab}]
 services:
   api: {artifact: '$artifact', hosts: [api], callsign: api, wires: [default, lab], port: 80}
 EOF
 cat >"$work/db.yml" <<EOF
 base: $db_base
 hosts: {db: {address: local}}
-control: {transport: iroh}
 accessories:
   redis: {artifact: 'redis:7-alpine', hosts: [db], callsign: cache, wires: [lab], port: 6379}
 EOF
@@ -195,10 +195,13 @@ write_api() { { cat "$work/api.yml"; profile "$@"; } >"$api_manifest"; }
 write_api "$relay_url" "$work/relay-ca.pem"
 { cat "$work/db.yml"; profile "$relay_url" "$work/relay-ca.pem"; } >"$work/db/basedef/basedef.yml"
 
-# Only enrollment uses basedef's local Docker channel. Neither the operator
-# nor the laptop has an Engine socket or an external network.
+# Neither CI nor the laptop has an Engine socket, SSH or an external network.
+api_key=$(enroll api deploy-key create pipeline)
+db_key=$(enroll db deploy-key create pipeline)
+laptop_key=$(enroll api deploy-key create laptop)
+enroll api --json deploy-key list | jq -e '.results[0].keys | keys == ["laptop","pipeline"]' >/dev/null
 docker run -d --pull=never --name "$runner" --label "$fixture" --network "$api_net" \
-    --user "$(id -u):$(id -g)" -e HOME=/operator -v "$work/operator:/operator:ro" \
+    --user "$(id -u):$(id -g)" -e HOME=/ci \
     -v "$work/api:/projects/api:ro" -v "$work/db:/projects/db:ro" -v "$bin:/basedef:ro" \
     --entrypoint sleep nginx:alpine 3600 >/dev/null
 private_networks "$relay" "$runner" "$laptop" "$api_net-agent" "$api_net-switchboard" "$db_net-agent" "$db_net-switchboard"
@@ -208,10 +211,9 @@ for project in api db; do
 done
 op db accessory boot redis --local-image
 op db accessory exec redis redis-cli --raw SET private-check "$run" | grep -E '(^|[[:space:]])OK$'
-token=$(op api auth token --service api --ttl 300)
-ci deploy api -P --version relayed
-assert_rejected 'CI credentials allow only Deploy operations' ci status api
-unset token
+assert_rejected 'control request denied' remote "$runner" /projects/api db_key status
+assert_rejected 'unset BASEDEF_DEPLOY_KEY' op api deploy-key create another
+op api deploy api -P --version relayed
 op api status api | grep -F 'api healthy 1/1 Release relayed'
 redis_from_api() {
     op api service exec api sh -ec 'printf "GET private-check\r\nQUIT\r\n" | timeout 8 nc "$1" 6379' sh "$redis_name" | grep -F "$run"
@@ -240,14 +242,21 @@ op api manifest check
 assert_rejected 'Host api' op api status api
 write_api "$relay_url" "$work/relay-ca.pem" "$work/extra-ca.pem"
 
-assert_rejected 'control request denied; check credentials and permissions' lap /basedef status api
-assert_rejected 'Wire join denied' lap /basedef wire join --wire default --yes
-lap /basedef wire join --host api --wire lab --yes >"$work/join.log" 2>&1 &
+developer status api | grep -F 'api healthy 1/1 Release relayed'
+developer wire join --host api --wire lab --yes >"$work/join.log" 2>&1 &
 join=$!
 joined() { lap /basedef wire status --wire lab | grep -F 'connected  temporary' >/dev/null; }
 ready 'temporary laptop membership' joined
 [[ $(lap timeout 8 redis-cli --raw -h "$redis_name" -p 6379 GET private-check) == "$run" ]]
 lap wget -T 5 -qO- "$http_url" | grep -F 'Welcome to nginx'
+
+# The key can be revoked without replacing either component. A separate
+# operator must still have access, and its Wire lease is independent.
+enroll api deploy-key revoke laptop
+assert_rejected 'control request denied' developer status api
+assert_rejected 'control request denied' developer wire join --wire lab --yes
+op api status api | grep -F 'api healthy 1/1 Release relayed'
+[[ $(lap timeout 8 redis-cli --raw -h "$redis_name" -p 6379 GET private-check) == "$run" ]]
 
 # A warm laptop and its gateway share a subnet; a direct fallback could keep
 # this local nginx route alive even though both federated relaying and RPC fail.
@@ -259,4 +268,4 @@ lap /basedef wire status --wire lab | grep -F 'No matching Wire sessions.'
 if lap grep -Fq "$redis_name" /etc/hosts; then fail 'wire leave left a laptop host mapping'; fi
 assert_rejected 'Host api' op api status api
 
-printf 'Private iroh control, federated Wire, CA and relay failures, replacement pins, and temporary laptop access passed.\n'
+printf 'Private iroh Deploy keys, revocation, federated Wire, CA and relay failures, replacement pins, and temporary CI Wire access passed.\n'

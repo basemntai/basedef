@@ -1,6 +1,6 @@
 //! Optional OpenSSH access. Only the public handoff travels between machines.
 
-use super::{ci_auth, provision};
+use super::{deploy_key_set, provision};
 use crate::{init::PROJECT_DIR, manifest::Manifest, output, report, state};
 use anyhow::{Context as _, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -73,10 +73,7 @@ impl Profile {
 }
 
 fn selected(hosts: &[String]) -> Result<&str> {
-    ensure!(
-        !ci_auth(),
-        "CI Deploy credentials cannot configure SSH access"
-    );
+    ensure!(!deploy_key_set(), "Deploy keys cannot configure SSH access");
     let [name] = hosts else {
         bail!("select exactly one Host with --host for SSH access")
     };

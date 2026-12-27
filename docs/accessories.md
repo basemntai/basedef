@@ -10,7 +10,7 @@ Use the [example Manifest](examples/basedef.yml) adapted as `basedef/basedef.yml
 
 An accessory must have **one replica per listed Host**. Listing another Host starts another instance; it does not copy data, configure replication or elect a writer. Even identical local Docker volume names on two Hosts refer to different storage. Use an exact address such as `cache.db.wire:6379` when only that placement is correct. A nearest name is appropriate only for interchangeable targets.
 
-Use a prebuilt Artifact. Neither `build` nor `deploy` selects accessories. A tag in `artifact` selects that tag by default; `accessory boot redis --version 7-alpine` explicitly selects it for the configured repository. Tags can move. Pin a verified digest for reproducible pulls; a different version can't override it. `--local-image` requires admin and the image on each selected Engine.
+Use a prebuilt Artifact. Neither `build` nor `deploy` selects accessories. A tag in `artifact` selects that tag by default; `accessory boot redis --version 7-alpine` explicitly selects it for the configured repository. Tags can move. Pin a verified digest for reproducible pulls; a different version can't override it. Use `--local-image` only if the image is already on each selected Engine.
 
 ## Boot Redis and check the caller
 
@@ -92,6 +92,6 @@ basedef --host db accessory logs redis -n 40
 
 `boot` and `reboot` do the same work, even if a Release exists. `setup api` only boots accessories without any Release on the selected Hosts. It does not replace, restart or resume an existing accessory, even if stopped or degraded. [Health monitoring](health.md) never automatically restarts or rolls back an accessory. The agent resolves the image before stopping the old container. Creation, secret injection and readiness happen after the stop. On candidate rejection it tries to discard the candidate and restart the previous container if it wasn't deliberately stopped. Check Status, data and client access; that restart isn't a restore.
 
-`accessory restart redis` interrupts the existing container without refreshing settings. Use `accessory stop redis` and `accessory start redis` for a longer pause. An admin can use `basedef --host db rollback --service redis` only if a previous Release is retained and compatible with today's data. It uses the retained image with **current** settings and secrets.
+`accessory restart redis` interrupts the existing container without refreshing settings. Use `accessory stop redis` and `accessory start redis` for a longer pause. If rollback is authorized and a previous Release is retained and compatible with today's data, use `basedef --host db rollback --service redis`. It uses the retained image with **current** settings and secrets.
 
 **Destructive:** `basedef --host db accessory remove redis --yes` stops Redis and removes current and retained containers and their Release secret volumes. Container-local data and anonymous volumes can be lost. Explicitly named data volumes and Host bind paths remain; no backup or migration is performed. Verify recovery before removal, then edit placement and [apply to affected Hosts](operations.md#move-or-retire-a-workload). Stopping alone doesn't clear Release history.

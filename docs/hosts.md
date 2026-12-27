@@ -1,8 +1,8 @@
 # Hosts, Sites and SSH
 
-[Docs](README.md) · [Getting started](getting-started.md) · [Access policy](access-policy.md) · [CLI](commands.md#host-routing-and-logs)
+[Docs](README.md) · [Getting started](getting-started.md) · [Operator access](access-policy.md) · [CLI](commands.md#host-routing-and-logs)
 
-A Host is a logical name for one Docker Engine. A Site groups Hosts that should be preferred over more distant ones for private connections. Neither creates a VM. Decide first how to **reach Docker for enrollment**, then how to **send later commands**. These can be different.
+A Host is a logical name for one Docker Engine. A Site groups Hosts that should be preferred over more distant ones for private connections. Neither creates a VM. Use the same trusted Docker path for enrollment and routine operator commands. [CI with a Deploy key](control-and-ci.md) can call the agent without SSH or Docker on the runner.
 
 ## Define inventory once
 
@@ -17,7 +17,6 @@ hosts:
   api-a: {address: atlas-a, site: east, tags: [web, canary]}
   api-b: {address: deploy@b.example.org, site: east, tags: [web]}
   worker: {address: 'ssh://deploy@jobs.example.org:2222', site: west, tags: [jobs]}
-control: {transport: iroh}
 ```
 
 `api-a` is the key used for placement, selectors, public pins and exact Wire addresses. `atlas-a` is an SSH alias. Neither has to be the operating system's hostname. If a Service has `hosts: [api-b, api-a]`, that list determines the order of its rollout batches. A tag never adds a Host to that list.
@@ -26,7 +25,7 @@ A Site preference is based on matching `site` keys, not measured latency or matc
 
 ## Choose a Docker path
 
-| `address` | Enrollment path | Check from the operator |
+| `address` | Operator Docker path | Check from the operator |
 | --- | --- | --- |
 | `local` | Docker CLI using its current context and environment | `docker context show` and `docker version` |
 | `deploy@b.example.org` | Docker over SSH as `deploy` | `docker --host ssh://deploy@b.example.org version` |
@@ -37,7 +36,7 @@ A Site preference is based on matching `site` keys, not measured latency or matc
 
 Use one logical Host per Engine **within a Base**. Both the agent and Switchboard mount `/var/run/docker.sock` and share the enrolled environment and private state. Treat both as Host administrators. Do not expose an unauthenticated Docker TCP listener. Selecting `local` doesn't force the Engine to be on your laptop: a remote Docker context or `DOCKER_HOST` can change the actual target.
 
-A client using enrolled iroh pins can omit `address` if it won't bootstrap. Keep a trusted inventory for future recovery. `control.transport: ssh` and `control.transport: tailscale` instead reach Docker over SSH and have administrative access. Tailscale control requires a working SSH path over a tailnet you already manage. It doesn't enroll nodes or change `wire.transport`.
+Leave `control.transport` unset in a shared operator/CI Manifest. With no `BASEDEF_DEPLOY_KEY`, `basedef` uses Docker over SSH for a remote `address` and the current Docker context for `address: local`. `control.transport: local`, `ssh` and `tailscale` explicitly select Docker paths. `tailscale` uses an existing SSH path over your tailnet; it does not enroll nodes or change `wire.transport`. A runner using a Deploy key uses the public control pin and doesn't need an SSH address. Keep `address` in the operator inventory for enrollment, key management and recovery.
 
 ## Private SSH with your own identity provider
 
@@ -58,7 +57,7 @@ Host atlas-a
   IdentitiesOnly yes
 ```
 
-Use a verified private destination or an SSH alias with `ProxyJump` where necessary. Verify the server's host-key fingerprint through the provider or another trusted channel before accepting it. The remote setup path requires strict host-key checking, batch mode, no forwarded agent and no forwarded ports. Password prompts and interactive sudo are unsuitable.
+Use a verified private destination or an SSH alias with `ProxyJump` where necessary. Tailscale SSH or the [opkssh and Pigeons alias](opkssh.md) can work without public TCP 22. Verify the server's host-key fingerprint through the provider or another trusted channel before accepting it. The remote setup path requires strict host-key checking, batch mode, no forwarded agent and no forwarded ports. Password prompts and interactive sudo are unsuitable.
 
 ```sh
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes atlas-a 'id -un; uname -s'
@@ -73,8 +72,8 @@ Expect the intended account and `Linux`. If you plan to reuse an existing Engine
 | Existing, working Engine | `basedef --host api-a host bootstrap` | Install or start the agent and Switchboard through Docker. No package installation or systemd change. |
 | Fresh Linux Host with a supported package source | `basedef --host api-a host setup --yes` | Prepare Docker over SSH, check access and bootstrap. May install Docker packages, enable Docker at boot and grant the SSH account root-equivalent access. |
 | Existing local Engine | `basedef --host dev host setup` with a `dev` Host using `address: local` | Check and bootstrap the selected Engine only. No local package installation. |
-| Running agent needs a code update | `basedef --host api-a host upgrade` | Keep enrollment and the running Switchboard. Allow a [one-time maintenance window](upgrading.md#upgrade-an-enrolled-host) for a legacy combined agent. |
-| Refresh Switchboard, change policy, environment or Host Tailscale binding | `basedef --host api-a host bootstrap --replace` | Re-enroll and recreate **both** containers, retaining state but interrupting private connections. Repeat all required `--env NAME` flags. |
+| Running agent needs a code update | `basedef --host api-a host upgrade` | [Upgrade the agent](upgrading.md#upgrade-an-enrolled-host) while keeping enrollment and the running Switchboard. |
+| Refresh Switchboard, change enrolled relays, environment or Host Tailscale binding | `basedef --host api-a host bootstrap --replace` | Re-enroll and recreate **both** containers, retaining state but interrupting private connections. Repeat all required `--env NAME` flags. |
 
 For remote setup, the SSH user needs root, `sudo -n` or `doas -n` for privileged changes. A working Engine with a usable Unix socket needs no package installation. On a fresh machine, choose an image with a package source for Docker Engine API 1.44+:
 
@@ -100,7 +99,7 @@ basedef manifest check
 basedef host bootstrap
 ```
 
-Review `basedef/atlas.pins.yml`. Each Host has a public control `endpoint` and a separate `wire` key. Initial enrollment and `--replace` add the current controller as an administrator in addition to configured grants. `host upgrade` does not. Use an approved enrollment identity and never share `$HOME/.basedef/controller.key`.
+Review `basedef/atlas.pins.yml`. Each Host has a public control `endpoint` and a separate `wire` key. Bootstrap creates Host identities, not operator accounts. Existing SSH/Docker access is enough to operate the Base from a new laptop; neither enrollment nor replacement grants anyone SSH or Docker access.
 
 - Commit the reviewed public pins with the Manifest so other operators and CI can authenticate Hosts. Explicit Manifest pins take precedence over the saved values.
 - Stop on a mismatch. Check that the SSH alias still reaches the right Engine and the private `bd-atlas-state` volume is intact. Repeating `--replace` or deleting the pin isn't proof that an identity is legitimate.

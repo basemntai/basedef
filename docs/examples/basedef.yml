@@ -10,8 +10,6 @@ hosts:
   inference: {address: deploy@inference.ssh.example.org, site: lab, tags: [compute]}
   db: {address: deploy@db.ssh.example.org, site: cloud}
 
-control:
-  transport: iroh
 wire:
   transport: iroh
 boot:

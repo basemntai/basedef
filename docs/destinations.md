@@ -100,7 +100,7 @@ A `.yaml` Manifest selects a `.prod.yaml` overlay. A missing requested overlay i
 
 An alias is a list of arguments for one built-in command. Quote numbers and booleans so they remain strings. Additional arguments follow the expansion. No shell, pipeline or command substitution runs implicitly. You cannot chain Manifest aliases.
 
-In this example these commands contact enrolled Hosts and require read access:
+In this example these commands contact enrolled Hosts and require [authorized control access](control-and-ci.md):
 
 ```sh
 basedef -c config/app.yml -d prod --host b recent --grep timeout
@@ -109,7 +109,7 @@ basedef -c config/app.yml -d prod canary
 
 The first runs `logs api --lines 100 --grep timeout` on `b`. The second expands to `status api --tag canary`, which also selects `b`. `canary` doesn't exist in the staging Manifest. A conflicting `--site` or `--host` still intersects with the expansion. Avoid specifying the same single-valued option twice.
 
-Since v0.2.1, `basedef where-api -c config/app.yml -d prod --host b` also selects the production definition. For an `exec` alias, put selectors **before the alias**: flags after the executable belong to the program, including `psql -c` and `psql -d`. Review alias definitions and [hooks](hooks.md) in an unfamiliar checkout before running them.
+`basedef where-api -c config/app.yml -d prod --host b` also selects the production definition. For an `exec` alias, put selectors **before the alias**: flags after the executable belong to the program, including `psql -c` and `psql -d`. Review alias definitions and [hooks](hooks.md) in an unfamiliar checkout before running them.
 
 ## Promote the same image
 
@@ -121,4 +121,4 @@ basedef -c config/app.yml -d prod --host b status api
 basedef -c config/app.yml -d prod --host b service releases api
 ```
 
-Verify the application, then target `a` with the same explicit tag. Here `--skip-apply` keeps the installed settings; without it, an operator Deploy applies the overlay to the selected Hosts. Apply the reviewed overlay to all affected Hosts first, including callers affected by placement changes. For a safe promotion and rollback plan, see [rollouts](rollout.md).
+Verify the application, then target `a` with the same explicit tag. Here `--skip-apply` keeps the installed settings; without it, Deploy applies the overlay to the selected Hosts regardless of control path. Apply the reviewed overlay to all affected Hosts first, including callers affected by placement changes. For a safe promotion and rollback plan, see [rollouts](rollout.md).
