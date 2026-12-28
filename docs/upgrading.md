@@ -15,12 +15,51 @@ basedef upgrade
 basedef --version
 ```
 
-By default, basedef reads the latest stable release tag once and upgrades only if it's newer. `--version v0.16.2` selects an exact release instead and takes precedence over `BASEDEF_VERSION`. An explicit older version is refused. For a deliberate rollback, [install a specific release](#install-a-specific-cli-release) after checking compatibility with your Base.
+By default, basedef reads the latest stable release tag once and upgrades only if it's newer. `--version v0.16.3` selects an exact release instead and takes precedence over `BASEDEF_VERSION`. An explicit older version is refused. For a deliberate rollback, [install a specific release](#install-a-specific-cli-release) after checking compatibility with your Base.
 
 - **Preview:** `basedef --json upgrade --check` compares versions without fetching the archive or modifying files. Read `results[0].available`; a successful check exits zero whether or not there's an update. Comparing an explicit pin doesn't verify the release exists.
 - **Install:** The command replaces the executable you ran, including when invoked through a symlink. It doesn't search `PATH` for other copies or use `BASEDEF_INSTALL_DIR`. Run it as the installation owner. If the directory is read-only or managed by a package manager, use the original installation method.
 - **Verification:** It downloads the matching architecture's archive from the release or a [trusted mirror](getting-started.md#integrity-and-mirrors), checks the compressed SHA-256 and runs the staged executable with `--version` before replacement. Failed download, checksum or version checks leave the current executable intact. The checksum detects corruption, not a compromised publisher.
 - **Existing sessions:** Running commands and [persistent Wire sessions](wire-join.md) keep using their existing code. To update a persistent client, leave and rejoin with `--persist` when you're ready to interrupt its connections. Update CI pins and checksums separately.
+
+## Migrate legacy Manifests and CI
+
+v0.16 removes `control.policy`. Old controller roles, Deploy tokens and GitHub Actions OIDC tokens no longer authorize basedef commands. Delete the policy from the base Manifest and every destination overlay. This is **old YAML to remove**, not a valid v0.16 example:
+
+```yaml
+control:
+  policy:
+    controllers: []
+    github: []
+```
+
+Leave `control.transport` unset so operators use Docker over SSH and CI can optionally use pinned iroh. This doesn't change `wire.transport`. For example, a minimal v0.16 Manifest looks like this; keep your existing Base name, placements and other settings when migrating:
+
+```yaml
+base: inference-demo
+hosts:
+  api: {address: deploy@api.ssh.example.org}
+services:
+  api: {hosts: [api], artifact: registry.example.org/team/api}
+```
+
+**Operators:** Pause Deploys. Verify the SSH host key and use an account with Docker access on that Engine; an SSH login alone is not enough. Use `address: local` only to target your current Docker context. Remove `BASEDEF_DEPLOY_TOKEN` and `BASEDEF_GITHUB_AUDIENCE` from operator shells and CI jobs; even empty values are rejected. Leave `BASEDEF_DEPLOY_KEY` unset in the operator shell.
+
+```sh
+basedef --host api manifest check
+```
+
+Repeat the check with each `-d` overlay. Follow the [agent upgrade procedure](#upgrade-an-enrolled-host) using Docker and both verified Host pins. The upgraded agent ignores policy in its already-installed Manifest; it doesn't convert old grants into keys. No re-enrollment is needed just to remove the policy. After upgrade, apply the reviewed Manifest with `basedef --host api manifest apply`, keeping the same destination and Host selectors throughout.
+
+**CI:** Remove GitHub OIDC token requests and drop `id-token: write` if nothing else uses it. CI can use [its own trusted SSH and Docker access](ci-recipes.md#use-ssh-over-your-own-network), or an operator can [create a Deploy key over Docker](control-and-ci.md#create-list-and-revoke-deploy-keys) on the upgraded Hosts. For the key path, give the runner the v0.16 CLI, reviewed Manifest and verified public Host pins. Inject the reusable private key as `BASEDEF_DEPLOY_KEY` only in the protected Deploy step, never in Git, command-line arguments or logs. The runner needs iroh connectivity but no Docker, SSH or Wire join to run:
+
+```sh
+basedef --jsonl --host api deploy api -P --version v42 --skip-apply
+```
+
+Use an already-published immutable tag. The key has Host-admin access on every Host that accepts it; `--host` and `--skip-apply` constrain this command, not the key. Bootstrap, agent upgrades and key management still require Docker. If the key is rejected, there is no SSH fallback.
+
+**Deadbolt users:** Check `deadbolt --version` on your workstation and use a dev-channel CLI compatible with basedef's `0.0.0-dev-369` companion pin. See [Replace a local Deadbolt workaround](secret-providers.md#replace-a-local-deadbolt-workaround).
 
 ## Inventory the versions
 
@@ -47,15 +86,15 @@ A separate Switchboard can legitimately run an older version than the agent. [Ro
 
 ## Install a specific CLI release
 
-For example, to install the released v0.16.2 CLI on Linux or macOS:
+For example, to install the released v0.16.3 CLI on Linux or macOS:
 
 ```sh
-curl -fsSL https://basedef.sh/install.sh | BASEDEF_VERSION=v0.16.2 sh
+curl -fsSL https://basedef.sh/install.sh | BASEDEF_VERSION=v0.16.3 sh
 export PATH="$HOME/.local/bin:$PATH"
 basedef --version
 ```
 
-The installer selects the operator's architecture. **Installing the CLI never upgrades a Host.** New enrollments and upgrades ask each target Engine to pull the corresponding Linux AMD64 or ARM64 image, for example `ghcr.io/basemntai/basedef:v0.16.2`. The tag is the CLI version, not your application's version or `latest`. The CLI checks the executable's reported version before granting it access to the Docker socket. Use only trusted releases.
+The installer selects the operator's architecture. **Installing the CLI never upgrades a Host.** New enrollments and upgrades ask each target Engine to pull the corresponding Linux AMD64 or ARM64 image, for example `ghcr.io/basemntai/basedef:v0.16.3`. The tag is the CLI version, not your application's version or `latest`. The CLI checks the executable's reported version before granting it access to the Docker socket. Use only trusted releases.
 
 ## Upgrade an enrolled Host
 

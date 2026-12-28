@@ -23,7 +23,7 @@ export PATH="$HOME/.local/bin:$PATH"
 deadbolt --version
 ```
 
-[Deadbolt is currently in alpha](https://github.com/anomalyco/deadbolt/tree/dev#install). The installer above follows its development channel. The Host agent installs its own verified, pinned Linux build. Don't run the installer on the servers.
+**basedef v0.16.3 pins Deadbolt `0.0.0-dev-369` (daemon protocol `48`).** The [dev channel](https://anoma.ly/release/deadbolt/cli/dev.json) moves independently. The installer above follows that channel, not a specific version. If it has moved, use a verified matching CLI or upgrade basedef and the Host to a release supporting your build before pairing. Don't downgrade a live vault or install binaries manually on a Host. [Replacing an earlier workaround?](secret-providers.md#replace-a-local-deadbolt-workaround)
 
 ## Point the API at one secret
 
@@ -75,7 +75,14 @@ Expect `Deadbolt running, unpaired` on a fresh Host. Apply starts the companion 
 
 ## Pair the Host
 
-Open two private terminals on your laptop. Keep both in the same project and use the same Manifest selectors on all basedef commands.
+Open two private terminals on your laptop. Keep both in the same project and use the same Manifest selectors on all basedef commands. Compare the **running** inviter to `basedef --host api secrets status` before creating an invitation. A `+revision` suffix is normal. Even if both local daemon protocols are `48`, different dev builds can fail to exchange a vault.
+
+```sh
+deadbolt debug daemon status --json | jq '{version, protocol}'
+basedef --host api secrets status
+```
+
+If `deadbolt --version` and the running daemon differ after a workstation update, finish any active operations, stop the **workstation** daemon with `deadbolt debug daemon stop`, run `deadbolt unlock` and check again. Don't stop the Host daemon.
 
 **Terminal 1:** Invite a device from the unlocked vault and leave this command running. The `--local` option keeps the optional QR listener on laptop loopback. Use the four-word text code, not the QR code or the suggested `deadbolt join` command.
 
@@ -89,16 +96,19 @@ deadbolt -v prod devices add \
 ```bash
 (
   set +x
+  version=$(deadbolt debug daemon status --json | jq -er '.version') || exit 1
   IFS= read -rs -p 'Code: ' code || exit 1
   printf '\n' >&2
   basedef --host api \
-    secrets pair-host <<< "$code"
+    secrets pair-host --inviter-version "$version" <<< "$code"
 )
 ```
 
 Enter the code only once. Terminal 1 should confirm the join. `deadbolt -v prod devices` lists `bd-<base>-api`. For each additional Host that needs the vault, request a **fresh** invitation and change `--host api` to its Host key. Don't share the laptop passphrase or copy device volumes.
 
-For automation, `basedef --non-interactive --host api secrets pair-host` accepts the same code through a pipe from a trusted secret source. It rejects a terminal or an empty code instead of prompting. Never put the code in argv or a job log. `secrets init` remains interactive.
+The guarded example uses `jq`. `--inviter-version` checks the supplied release against the basedef CLI and confirms the running Host reports the matching build **before sending the code**. If another device invited you, get the version there. The code itself doesn't identify the inviter's build. Omitting the flag skips the inviter comparison; the agent still checks its own daemon before pairing, unlock or reads.
+
+For automation, `basedef --non-interactive --host api secrets pair-host --inviter-version "$version"` accepts the code through a pipe from a trusted secret source. It rejects a terminal or an empty code. Never put the code in argv or a job log. `secrets init` remains interactive. If pairing fails, [check for a partial join](secret-providers.md#recover-a-partial-join) before retrying.
 
 ## Verify and deploy
 

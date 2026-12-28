@@ -2,7 +2,7 @@
 
 [Docs](README.md) · [SSH access and recovery](access-policy.md) · [CI recipes](ci-recipes.md) · [Secret sources](secrets.md)
 
-Operators normally use Docker over SSH or their current Docker context. A trusted CI runner can use the same path, or authenticate to the pinned agent over iroh with a reusable **Deploy key**. Basedef doesn't need a hosted identity provider for either path.
+Operators normally use Docker over SSH or their current Docker context. A trusted CI runner can use the same path, or authenticate to the pinned agent over iroh with a reusable **Deploy key**. Basedef doesn't need a hosted identity provider for either path. For older Manifests and credentials, see [the v0.16 migration](upgrading.md#migrate-legacy-manifests-and-ci).
 
 ## Control paths
 
@@ -39,13 +39,14 @@ On a trusted operator machine with working Docker access and **both verified pub
 ```sh
 set +x
 set -eu
+unset BASEDEF_DEPLOY_KEY
 umask 077
 key_file=$(mktemp "${TMPDIR:-/tmp}/basedef-ci-api.XXXXXXXX")
 basedef --host api deploy-key create ci-api > "$key_file"
 basedef --host api deploy-key list
 ```
 
-`create` generates one private key, installs its **public** half on each selected Host without restarting anything, and prints the private value once. Use a lowercase DNS label like `ci-api`. Names are per Host; existing names aren't overwritten. `--host`, `--site` and `--tag` limit which Hosts trust the key. If registration fails, check each selected Host with `deploy-key list` before retrying. Move the private value into the runner's protected secret store and remove the temporary copy. Never log the value or commit it to the repository.
+`create` generates one private key, installs its **public** half on each selected Host without restarting anything, and prints the private value once. Use a lowercase DNS label like `ci-api`. Names are per Host; existing names aren't overwritten. `--host`, `--site` and `--tag` limit which Hosts trust the key. If registration fails, check each selected Host with `deploy-key list` before retrying. Transfer the private value to the runner's protected secret store through its UI or stdin, then remove the temporary copy. Never put the value in command-line arguments, logs or Git.
 
 To remove a key from a Host, use `basedef --host api deploy-key revoke ci-api` over Docker, with `BASEDEF_DEPLOY_KEY` unset. Repeat on every Host where it was installed. For a planned rotation, create a distinct name and switch the job before revoking the old key. `list` shows names and public keys, never the private value. Revocation denies new key-based RPCs, not work already accepted or a Wire lease already issued.
 

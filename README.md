@@ -191,6 +191,8 @@ basedef --jsonl logs api --follow --lines 20
 
 basedef reads named secrets from a dotenv file by default. Put `DATABASE_URL` in the private `basedef/secrets` file created by `basedef init`, then list it under your Service's `env.secret: [DATABASE_URL]`. With `-d prod`, use `basedef/secrets.prod` instead. Both read `basedef/secrets-common` first. **Deadbolt and 1Password are opt-in.** [How to apply and rotate secrets](docs/secrets.md).
 
+Upgrading an existing Base? [Migrate pre-v0.16 access settings](docs/upgrading.md#migrate-legacy-manifests-and-ci) before Apply. For Deadbolt, [match the inviting daemon to the Host pin](docs/deadbolt.md#pair-the-host) before spending a code. For slow certificate issuance, [diagnose DNS-01 propagation](docs/cloudflare.md#issue-with-dns-01-and-check-full-strict) in the Host agent logs.
+
 ## Logs
 
 `basedef service logs api -f -t` follows Docker stdout and stderr across the current replicas. The terminal highlights the Host, source, timestamps and recognized levels, including for `basedef accessory logs redis`. Use `--non-interactive` for plain text. To save Deploy output locally and forward application logs without an extra container, add this to the Manifest:

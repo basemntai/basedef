@@ -2,10 +2,10 @@
 name: basedef
 description: Configure, deploy and troubleshoot Linux Docker Services with basedef. Use for basedef/basedef.yml Manifests, local Deploy plans, JSON and JSONL automation, local CLI upgrades, opkssh and Pigeons setup over SSH or cloud-init, Host enrollment and upgrades, SSH and Docker access, CI Deploy keys, Caddy or HAProxy, upstream-only load balancing, experimental Alderson ingress sidecar, managed Cloudflare DNS, DNS-01 or Tunnel, temporary and persistent developer Wire joins, private iroh relays, Wire networking over iroh, WireGuard, Tailscale or Headscale, Callsigns, secret rotation, automatic Deploy locks, color-coded Docker logs, OTLP log export, readiness failures and rollback. Distinguish review from authorization to change a live Base.
 license: MIT
-compatibility: Targets basedef v0.16.2 on Linux, macOS or Windows, deploying to Linux Docker Engines. Automated opkssh access needs a macOS or Linux operator and a Linux Host with OpenSSH server and a supported service manager. Cloud-init generation and Manifest validation are local. Bootstrap and builds require Docker access. Remote operations need authorized Host access.
+compatibility: Targets basedef v0.16.3 on Linux, macOS or Windows, deploying to Linux Docker Engines. Automated opkssh access needs a macOS or Linux operator and a Linux Host with OpenSSH server and a supported service manager. Cloud-init generation and Manifest validation are local. Bootstrap and builds require Docker access. Remote operations need authorized Host access.
 metadata:
   author: basemntai
-  version: "1.16.2"
+  version: "1.16.3"
 ---
 
 # Operate basedef
@@ -90,3 +90,5 @@ These are alternatives, not a script to run in sequence. Use the narrowest comma
 **“Deploy the existing `r17` image to the canary.”** Resolve the canary Host and destination. Confirm the approved image repository, pre-check the previous Release if authorized, and use `basedef --host api deploy api -P --version r17 --skip-apply` with the verified Host and Service. Do not roll out to the rest unless requested.
 
 **“The API returns 526 through Cloudflare.”** Identify proxied DNS versus Tunnel. Check Full (strict), SNI, chain, DNS-01 permissions and ingress logs. Do not change zone mode, switch to Flexible or publish port 80 as a workaround.
+
+**“Deadbolt pairing failed.”** Compare the inviter's running version with the [pinned companion](references/access.md#select-secret-sources). Check for partial admission before trying another code. Never revoke by name or reset either volume.

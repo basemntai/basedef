@@ -14,12 +14,11 @@ use tokio::net::UnixStream;
 use tokio::sync::Mutex;
 use tokio::time::{sleep, timeout};
 
+use super::{DEADBOLT_PROTOCOL as PROTOCOL, DEADBOLT_VERSION as VERSION};
 use crate::Context;
 
 // Anomaly's https://anoma.ly/release/deadbolt/cli/dev.json, source revision
-// 65d57e5f84bf799c1d5aa1cfc95f91c20f48af3e. Upgrade the protocol with the pins.
-const VERSION: &str = "0.0.0-dev-358";
-const PROTOCOL: u32 = 48;
+// c67d347fd0fee728a179563f541003cfe674fce7. Review both protocols with the pins.
 const RELEASE_LABEL: &str = "basedef.deadbolt.sha256";
 pub(super) const KEY_FILE: &str = "deadbolt.key";
 const DAEMON: &str = "/deadbolt";
@@ -38,13 +37,13 @@ impl Release {
         Ok(match std::env::consts::ARCH {
             "x86_64" => Self {
                 arch: "x64",
-                sha256: "346828e8f4dff69d619a447497f44106fd683c91d4a946dabbb7d490d4101b09",
-                size: 14_657_006,
+                sha256: "e0f0760f4422f09979610f852c82747c0779c32841135fa4158e5b114ff9435a",
+                size: 14_747_454,
             },
             "aarch64" => Self {
                 arch: "arm64",
-                sha256: "26672f33a49d88e8b4a2ef9969d948e05ec5a7319b618d3db14864c7abc2f103",
-                size: 13_233_438,
+                sha256: "51d1b592b115d4a5657054d055ac9aa314ab257208ea902d0a3dfb1ebb5749d7",
+                size: 13_312_390,
             },
             _ => bail!("Deadbolt requires a Linux amd64 or arm64 Host"),
         })
@@ -89,6 +88,18 @@ async fn installed(ctx: &Context) -> Result<Option<Value>> {
                     .as_object()
                     .is_some_and(|expected| expected.iter().all(|(k, v)| labels.get(k) == Some(v))),
             "container {name} is not a basedef Deadbolt sidecar"
+        );
+        let volume = ctx.component("deadbolt-state");
+        ensure!(
+            container["Mounts"].as_array().is_some_and(|mounts| {
+                mounts.iter().any(|m| {
+                    m["Type"] == "volume"
+                        && m["Name"] == volume
+                        && m["Destination"] == "/vault"
+                        && m["RW"] == true
+                })
+            }),
+            "{name} does not have the expected writable {volume} at /vault; verify the vault and agent state volumes before replacement"
         );
     }
     Ok(container)
@@ -171,6 +182,7 @@ async fn start(ctx: &Context) -> Result<String> {
 
 #[derive(Deserialize)]
 struct Status {
+    version: String,
     protocol: u32,
     initialized: bool,
     unlocked: bool,
@@ -202,13 +214,20 @@ async fn daemon_status(ctx: &Context, id: &str) -> Result<Status> {
         }
     })
     .await
-    .context("Deadbolt daemon did not become ready")?;
-    let status: Status =
-        serde_json::from_slice(&bytes).map_err(|_| anyhow!("invalid Deadbolt daemon status"))?;
+    .with_context(|| format!("Deadbolt {VERSION} daemon did not become ready in 10s"))?;
+    parse_status(&bytes)
+}
+
+fn parse_status(bytes: &[u8]) -> Result<Status> {
+    let status: Status = serde_json::from_slice(bytes).map_err(|_| {
+        anyhow!("invalid Deadbolt daemon status; expected {VERSION}, protocol {PROTOCOL}")
+    })?;
     ensure!(
         status.protocol == PROTOCOL,
-        "incompatible Deadbolt daemon protocol"
+        "Deadbolt daemon protocol mismatch: got {}, expected {PROTOCOL} for {VERSION}; check the Host agent and sidecar versions",
+        status.protocol
     );
+    super::check_deadbolt_version(&status.version).context("unexpected Host sidecar build")?;
     Ok(status)
 }
 
@@ -220,10 +239,10 @@ pub(super) async fn status(ctx: &Context) -> Result<String> {
         return Ok("Deadbolt stopped".into());
     }
     let state = daemon_status(ctx, container_id(&container)?).await?;
-    Ok(if !state.initialized {
-        "Deadbolt running, unpaired".into()
+    let description = if !state.initialized {
+        "Deadbolt running, unpaired".to_owned()
     } else if !state.unlocked {
-        "Deadbolt running, locked".into()
+        "Deadbolt running, locked".to_owned()
     } else {
         let available = state
             .vaults
@@ -236,7 +255,8 @@ pub(super) async fn status(ctx: &Context) -> Result<String> {
             state.peers_online,
             state.peers
         )
-    })
+    };
+    Ok(format!("{description}; {}", super::deadbolt_build()))
 }
 
 fn device_key(ctx: &Context, first_pair: bool) -> Result<String> {
@@ -343,12 +363,14 @@ pub(super) async fn pair(ctx: &Context, code: &str) -> Result<()> {
         passphrase: key.as_deref(),
     })?;
     input.push(b'\n');
-    ctx.docker
+    let reply = ctx
+        .docker
         .exec_input(&id, &["/basedef", "deadbolt-join"], &input)
         .await
-        .map_err(|_| {
-            anyhow!("Deadbolt pairing failed; keep the inviting device online and use a fresh code")
-        })?;
+        .context("Deadbolt join helper failed; check `secrets status` and the inviter's device list before retrying")?;
+    let outcome: JoinOutcome = serde_json::from_slice(&reply)
+        .map_err(|_| anyhow!("invalid Deadbolt join helper reply; verify sidecar and vault membership before retrying"))?;
+    outcome.check()?;
     if let Some(key) = key {
         // A first join starts a session with Deadbolt's default idle timeout.
         unlock(ctx, &id, key)
@@ -356,6 +378,33 @@ pub(super) async fn pair(ctx: &Context, code: &str) -> Result<()> {
             .context("paired; failed to enable unattended sync")?;
     }
     Ok(())
+}
+
+// Docker exec discards stderr. Return only a closed set of outcomes to the agent,
+// never the daemon message, which may contain the invitation or vault details.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+enum JoinOutcome {
+    Saved,
+    Protocol,
+    Incomplete,
+    TimedOut,
+    Refused,
+}
+
+impl JoinOutcome {
+    fn check(self) -> Result<()> {
+        let reason = match self {
+            Self::Saved => return Ok(()),
+            Self::Protocol => "pairing protocol mismatch",
+            Self::Incomplete => "device admitted but vault save not confirmed",
+            Self::TimedOut => "pairing timed out",
+            Self::Refused => "pairing failed; check the code and inviter connectivity",
+        };
+        bail!(
+            "Deadbolt {reason}. Host pin: {}. Compare `deadbolt debug daemon status --json` on the inviter; matching local protocols alone do not ensure compatible builds. Check `secrets status` and `deadbolt devices` for a partial join before using a fresh code",
+            super::deadbolt_build()
+        )
+    }
 }
 
 /// Hidden sidecar command. The upstream `join` CLI takes the one-time code in
@@ -386,23 +435,33 @@ pub async fn deadbolt_join() -> Result<()> {
     socket.write_all(&command).await?;
     // An EOF from the client cancels pairing, so keep both halves of the
     // connection open through the intermediate `joined` notification.
-    timeout(Duration::from_secs(310), joined(socket))
+    let outcome = timeout(Duration::from_secs(310), joined(socket))
         .await
-        .context("Deadbolt pairing timed out")?
+        .unwrap_or(JoinOutcome::TimedOut);
+    serde_json::to_writer(std::io::stdout(), &outcome)?;
+    Ok(())
 }
 
-async fn joined(socket: impl tokio::io::AsyncRead + Unpin) -> Result<()> {
+async fn joined(socket: impl tokio::io::AsyncRead + Unpin) -> JoinOutcome {
     let mut lines = BufReader::new(socket.take(64 * 1024)).lines();
-    while let Some(line) = lines.next_line().await? {
-        let msg: Value =
-            serde_json::from_str(&line).map_err(|_| anyhow!("invalid Deadbolt reply"))?;
+    let mut failure = JoinOutcome::Refused;
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            break;
+        };
         match msg["type"].as_str() {
-            Some("event") if msg["event"]["passphrase"] != true => continue,
-            Some("ok") if msg["reply"]["reply"] == "vault" => return Ok(()),
-            _ => bail!("Deadbolt refused pairing"),
+            Some("event") if msg["event"]["event"] == "joined" => {
+                failure = JoinOutcome::Incomplete;
+                if msg["event"]["passphrase"] != false {
+                    break;
+                }
+            }
+            Some("ok") if msg["reply"]["reply"] == "vault" => return JoinOutcome::Saved,
+            Some("error") if msg["code"] == "version" => return JoinOutcome::Protocol,
+            _ => break,
         }
     }
-    bail!("Deadbolt closed the pairing connection")
+    failure
 }
 
 #[cfg(test)]
@@ -449,14 +508,41 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn shared_daemon_protocol_does_not_imply_compatible_vaults() {
+        let mut state = json!({
+            "version": format!("{VERSION}+revision"), "protocol": PROTOCOL,
+            "initialized": false, "unlocked": false, "peers_online": 0, "peers": 0, "vaults": []
+        });
+        let parse = |s: &Value| parse_status(s.to_string().as_bytes());
+        assert!(!parse(&state).unwrap().initialized);
+        state["version"] = json!("0.0.0-dev-358");
+        let err = parse(&state).err().unwrap();
+        assert!(format!("{err:#}").contains(VERSION));
+        state["version"] = json!(VERSION);
+        state["protocol"] = json!(PROTOCOL + 1);
+        let err = parse(&state).err().unwrap().to_string();
+        assert!(err.contains("protocol mismatch") && err.contains(&(PROTOCOL + 1).to_string()));
+    }
+
     #[tokio::test]
     async fn admission_is_not_success_until_the_daemon_saves_the_vault() {
-        let admitted = "{\"type\":\"event\",\"event\":{\"passphrase\":false}}\n";
-        assert!(joined(admitted.as_bytes()).await.is_err());
+        let admitted =
+            "{\"type\":\"event\",\"event\":{\"event\":\"joined\",\"passphrase\":false}}\n";
+        assert_eq!(joined(admitted.as_bytes()).await, JoinOutcome::Incomplete);
         let rejected = format!("{admitted}{{\"type\":\"error\",\"message\":\"sentinel\"}}\n");
-        let error = joined(rejected.as_bytes()).await.unwrap_err();
-        assert!(!format!("{error:#}").contains("sentinel"));
+        let error = joined(rejected.as_bytes()).await.check().unwrap_err();
+        assert!(error.to_string().contains("admitted"));
+        assert!(!error.to_string().contains("sentinel"));
         let saved = format!("{admitted}{{\"type\":\"ok\",\"reply\":{{\"reply\":\"vault\"}}}}\n");
-        joined(saved.as_bytes()).await.unwrap();
+        joined(saved.as_bytes()).await.check().unwrap();
+    }
+
+    #[tokio::test]
+    async fn version_refusal_reports_the_pin_without_echoing_daemon_text() {
+        let response = br#"{"type":"error","code":"version","message":"sentinel"}"#;
+        let err = joined(&response[..]).await.check().unwrap_err().to_string();
+        assert!(err.contains("protocol mismatch") && err.contains(VERSION));
+        assert!(!err.contains("sentinel"));
     }
 }

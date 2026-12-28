@@ -24,6 +24,24 @@ pub use deadbolt::deadbolt_join;
 
 const MAX_SECRET: usize = 10 * 1024 * 1024;
 
+// Different dev releases can share a local daemon protocol but fail to exchange a vault.
+pub(crate) const DEADBOLT_VERSION: &str = "0.0.0-dev-369";
+pub(crate) const DEADBOLT_PROTOCOL: u32 = 48;
+
+pub(crate) fn deadbolt_build() -> String {
+    format!("{DEADBOLT_VERSION}, daemon protocol {DEADBOLT_PROTOCOL}")
+}
+
+pub(crate) fn check_deadbolt_version(version: &str) -> Result<()> {
+    // `debug daemon status` appends the build revision to the release version.
+    let release = version.split_once('+').map_or(version, |(v, _)| v);
+    ensure!(
+        release == DEADBOLT_VERSION,
+        "Deadbolt version mismatch: expected {DEADBOLT_VERSION}; match the inviting daemon and the basedef Host pin before pairing"
+    );
+    Ok(())
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Secrets {

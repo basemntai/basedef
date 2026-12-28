@@ -803,6 +803,25 @@ fn automation_never_approves_removal() {
     }
 }
 
+#[test]
+fn mismatched_inviter_fails_before_reading_a_code_or_contacting_a_host() {
+    let dir = project("base: lab\nhosts: {api: {}}\nsecrets: {provider: deadbolt}\n");
+    let data = machine(
+        dir.path(),
+        &[
+            "--json",
+            "secrets",
+            "pair-host",
+            "--inviter-version",
+            "0.0.0-dev-358+sentinel",
+        ],
+        1,
+    );
+    let error = data["error"].as_str().unwrap();
+    assert!(error.contains("Deadbolt version mismatch"), "{error}");
+    assert!(!error.contains("sentinel"));
+}
+
 #[tokio::test]
 async fn pairing_with_eof_fails_without_a_prompt_or_a_host_request() {
     let dir = project("base: lab\nhosts: {edge: {}}\nsecrets: {provider: deadbolt}\n");

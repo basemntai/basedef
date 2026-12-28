@@ -105,7 +105,7 @@ Use a disposable local Linux Engine at `/var/run/docker.sock`. Both the agent an
 ./tests/all.sh
 ```
 
-The runner executes the regular tests and the opt-in checks below. Do not run all ignored tests with one bare `--ignored`: the ACME tests need their harness and isolated CA.
+The runner executes the regular tests and a set of Docker checks. The Deadbolt check is run separately. Do not run all ignored tests with one bare `--ignored`: the ACME tests need their harness and isolated CA.
 
 | Entry point | What it demonstrates |
 | --- | --- |
@@ -123,8 +123,9 @@ The runner executes the regular tests and the opt-in checks below. Do not run al
 | `BASEDEF_BIN=/path/to/basedef IROH_RELAY_BIN=/path/to/iroh-relay ./tests/private-iroh.sh` | Private HTTPS relay control with Deploy keys and revocation, federated Redis traffic and temporary laptop access on internal Docker networks. Includes an unreachable relay, TLS trust checks and pin-preserving re-enrollment. Requires a static Linux basedef build, the [official static iroh-relay v1.7.0](https://github.com/n0-computer/iroh/releases/tag/v1.7.0), curl, and cached `nginx:alpine`, `redis:7-alpine` and `registry:2` on a rootful local Engine. |
 | `./tests/health.sh` | Live replica restart, automatic rollback, repeated setup, accessory isolation and maintenance locks on a disposable local Engine. |
 | `./tests/docker.sh` | Registry push and prebuilt pull, private DNS, secrets, health gating, lock refusal, rollback, pruning, Host replacement and accessory lifecycle. Requires the built debug CLI and the nginx and Redis images. `BASEDEF_BIN` can select another Linux build when running this script directly. |
+| `BASEDEF_BIN=/path/to/target/debug/basedef DEADBOLT_BIN=/path/to/deadbolt ./tests/deadbolt.sh` | Pairs a throwaway Deadbolt vault, checks a generated field, then restarts and replaces the sidecar without re-pairing. Requires absolute paths to a native Linux amd64 GNU debug build and the verified Deadbolt `0.0.0-dev-369` Linux x64-musl binary. The disposable Engine needs outbound access to `anoma.ly` and Deadbolt's public rendezvous and relays. No existing vault or provider credentials. |
 
-On interruption, inspect resources from that run and remove only what it created. Do not use `docker system prune`. Local tests do not establish public DNS reachability, a working Cloudflare account, the runner's real path to the selected Hosts, a real vault sync or connectivity between physical sites. Verify those in an isolated environment before a production rollout.
+On interruption, inspect resources from that run and remove only what it created. Do not use `docker system prune`. Local tests do not establish public DNS reachability, a working Cloudflare account, the runner's real path to the selected Hosts, production vault sync or connectivity between physical sites. Verify those in an isolated environment before a production rollout.
 
 ## Source map
 

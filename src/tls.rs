@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use tokio::{
     io::AsyncWriteExt,
     net::TcpListener,
-    sync::Mutex,
-    time::{sleep, timeout},
+    sync::{Mutex, Semaphore},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 use tokio_rustls::{
     TlsAcceptor,
@@ -461,9 +461,9 @@ impl Zone {
         let validation = async {
             for (domain, auth) in proofs {
                 let name = format!("{TXT_PREFIX}{domain}");
-                let content = format!("\"{}\"", auth.dns_value());
+                let proof = auth.dns_value();
                 let request = self.request(Method::POST, "dns_records").json(&json!({
-                    "type": "TXT", "name": name, "content": content, "ttl": 60, "comment": tag,
+                    "type": "TXT", "name": name, "content": format!("\"{proof}\""), "ttl": 60, "comment": tag,
                 }));
                 let result = Self::send(request).await.with_context(|| {
                     format!("create {name}; check zone_id and Zone DNS Edit permission")
@@ -471,7 +471,7 @@ impl Zone {
                 let id =
                     owned_txt(&result, &tag).context("missing Cloudflare challenge record ID")?;
                 ids.push(id.to_owned());
-                records.push((name, content));
+                records.push((name, proof));
             }
             wait_for_dns(&self.http, &records).await?;
             confirm(order, ChallengeType::Dns01).await
@@ -534,47 +534,167 @@ fn owned_txt<'a>(record: &'a Value, tag: &str) -> Option<&'a str> {
     .then_some(id)
 }
 
-fn contains_txt(response: &Value, name: &str, quoted: &str) -> bool {
-    response["Status"] == 0
-        && response["Answer"].as_array().is_some_and(|answers| {
-            answers.iter().any(|answer| {
-                answer["type"] == 16
-                    && answer["name"]
-                        .as_str()
-                        .is_some_and(|n| n.trim_end_matches('.').eq_ignore_ascii_case(name))
-                    && answer["data"]
-                        .as_str()
-                        .is_some_and(|v| v == quoted || v == quoted.trim_matches('"'))
-            })
-        })
+// The DoH presentation may be bare or split into quoted character strings
+// within ONE TXT record. Never join distinct answers or fold the proof's case.
+fn txt_matches(data: &str, mut proof: &str) -> bool {
+    let mut data = data.trim_ascii();
+    if !data.starts_with('"') {
+        return data == proof;
+    }
+    while let Some(quoted) = data.strip_prefix('"') {
+        let Some((part, rest)) = quoted.split_once('"') else {
+            return false;
+        };
+        let Some(remaining) = proof.strip_prefix(part) else {
+            return false;
+        };
+        proof = remaining;
+        data = rest.trim_ascii_start();
+    }
+    data.is_empty() && proof.is_empty()
+}
+
+#[derive(Debug, PartialEq)]
+enum Propagation {
+    Visible,
+    Pending(&'static str),
+}
+
+fn txt_status(response: &Value, name: &str, proof: &str) -> Result<Propagation> {
+    use Propagation::{Pending, Visible};
+
+    match response["Status"].as_u64().context("missing DNS status")? {
+        0 => {}
+        2 => return Ok(Pending("SERVFAIL")),
+        3 => return Ok(Pending("NXDOMAIN")),
+        code => bail!("resolver rejected query (DNS status {code})"),
+    }
+    if response["TC"] == true {
+        return Ok(Pending("truncated DNS answer"));
+    }
+    let Some(answers) = response.get("Answer") else {
+        return Ok(Pending("no TXT records"));
+    };
+    let mut reason = "no TXT records for this name";
+    for answer in answers.as_array().context("invalid DNS answer list")? {
+        if answer["type"] != 16 {
+            continue;
+        }
+        let owner = answer["name"].as_str().context("missing TXT owner")?;
+        if !owner
+            .strip_suffix('.')
+            .unwrap_or(owner)
+            .eq_ignore_ascii_case(name)
+        {
+            continue;
+        }
+        let data = answer["data"].as_str().context("missing TXT data")?;
+        if txt_matches(data, proof) {
+            return Ok(Visible);
+        }
+        reason = "TXT records present but none match this order";
+    }
+    Ok(Pending(reason))
+}
+
+async fn dns_answer(
+    response: reqwest::Result<reqwest::Response>,
+    name: &str,
+    proof: &str,
+) -> Result<Propagation> {
+    use Propagation::Pending;
+
+    let response = match response {
+        Ok(response) => response,
+        Err(e) if e.is_timeout() => return Ok(Pending("resolver request timed out")),
+        Err(e) if e.is_connect() => return Ok(Pending("resolver connection failed")),
+        Err(e) if e.is_request() => return Ok(Pending("resolver request failed")),
+        Err(e) => return Err(e.without_url().into()),
+    };
+    let status = response.status();
+    if status == 429 {
+        return Ok(Pending("resolver rate limited (HTTP 429)"));
+    }
+    if status == 408 || status.is_server_error() {
+        return Ok(Pending("resolver timeout or server error (HTTP 408/5xx)"));
+    }
+    ensure!(status.is_success(), "resolver returned HTTP {status}");
+    let data = match secrets::body(response, 1024 * 1024).await {
+        Ok(data) => data,
+        Err(err) if err.is::<reqwest::Error>() => {
+            return Ok(Pending("incomplete resolver response"));
+        }
+        Err(_) => bail!("DNS JSON response exceeds 1 MiB"),
+    };
+    let answer = serde_json::from_slice(&data).map_err(|_| anyhow!("invalid DNS JSON response"))?;
+    txt_status(&answer, name, proof)
+}
+
+const DNS_WAIT: Duration = Duration::from_secs(300);
+const DNS_INTERVAL: Duration = Duration::from_secs(5);
+
+async fn wait_for_txt<F: Future<Output = Result<Propagation>>>(
+    name: &str,
+    mut query: impl FnMut() -> F,
+) -> Result<()> {
+    let start = Instant::now();
+    let mut attempts = 0;
+    let mut last = "no resolver response";
+    let mut report_at = 30;
+    let result = timeout_at(start + DNS_WAIT, async {
+        loop {
+            // Give the publisher a head start before populating negative caches.
+            sleep(DNS_INTERVAL).await;
+            attempts += 1;
+            match timeout(Duration::from_secs(10), query()).await {
+                Ok(Ok(Propagation::Visible)) => return Ok(()),
+                Ok(Ok(Propagation::Pending(reason))) => last = reason,
+                Ok(Err(error)) => {
+                    return Err(error.context(format!(
+                        "DNS-01 {name} via cloudflare-dns.com, attempt {attempts}"
+                    )));
+                }
+                Err(_) => last = "resolver request timed out",
+            }
+            let elapsed = start.elapsed().as_secs();
+            if elapsed >= report_at {
+                eprintln!(
+                    "DNS-01 waiting for {name} via cloudflare-dns.com after {elapsed}s: {last}"
+                );
+                report_at += 60;
+            }
+        }
+    })
+    .await;
+    result.with_context(|| {
+        format!(
+            "DNS-01 TXT propagation timed out for {name} via cloudflare-dns.com after {}s ({attempts} attempts; last: {last}); check delegation, zone_id and outbound HTTPS",
+            DNS_WAIT.as_secs()
+        )
+    })?
 }
 
 async fn wait_for_dns(http: &Client, records: &[(String, String)]) -> Result<()> {
-    // Avoid priming a recursive resolver's negative cache immediately after publication.
-    sleep(Duration::from_secs(5)).await;
-    timeout(Duration::from_secs(180), async {
-        for (name, quoted) in records {
-            loop {
-                // The Cloudflare bearer token must *not* be sent to the public resolver.
-                let answer = http
-                    .get("https://cloudflare-dns.com/dns-query")
-                    .query(&[("name", name.as_str()), ("type", "TXT")])
-                    .header("accept", "application/dns-json")
-                    .send()
-                    .await?
-                    .error_for_status()?
-                    .json::<Value>()
-                    .await?;
-                if contains_txt(&answer, name, quoted) {
-                    break;
-                }
-                sleep(Duration::from_secs(5)).await;
-            }
-        }
-        Ok(())
-    })
-    .await
-    .context("timed out waiting for public DNS-01 TXT propagation; check delegation and zone_id")?
+    // A slow name must not consume the other names' propagation window.
+    let slots = &Semaphore::new(8);
+    let mut polls = FuturesUnordered::new();
+    for (name, proof) in records {
+        polls.push(wait_for_txt(name, move || async move {
+            let _slot = slots.acquire().await?;
+            // No Zone credentials on the public resolver request.
+            let response = http
+                .get("https://cloudflare-dns.com/dns-query")
+                .query(&[("name", name.as_str()), ("type", "TXT")])
+                .header("accept", "application/dns-json")
+                .send()
+                .await;
+            dns_answer(response, name, proof).await
+        }));
+    }
+    while let Some(result) = polls.next().await {
+        result?;
+    }
+    Ok(())
 }
 
 fn needs_strict(mode: &str, opt_in: bool) -> Result<bool> {
@@ -721,13 +841,16 @@ mod tests {
             {"name": name, "type": 16, "data": "\"another\""},
             {"name": format!("{name}."), "type": 16, "data": "\"xYz\""}
         ]});
-        assert!(contains_txt(&answer, name, "\"xYz\""));
-        assert!(!contains_txt(&answer, name, "\"xyz\""));
-        assert!(!contains_txt(
-            &answer,
-            "_acme-challenge.other.org",
-            "\"xYz\""
-        ));
+        assert_eq!(
+            txt_status(&answer, name, "xYz").unwrap(),
+            Propagation::Visible
+        );
+        for (owner, proof) in [(name, "xyz"), ("_acme-challenge.other.org", "xYz")] {
+            assert!(matches!(
+                txt_status(&answer, owner, proof).unwrap(),
+                Propagation::Pending(_)
+            ));
+        }
         let mut record = json!({"name": name, "type": "TXT", "id": "ab12", "comment": "first"});
         assert_eq!(owned_txt(&record, "first"), Some("ab12"));
         assert_eq!(owned_txt(&record, "second"), None);
@@ -736,6 +859,122 @@ mod tests {
         record["name"] = json!(name);
         record["type"] = json!("A");
         assert_eq!(owned_txt(&record, "first"), None);
+    }
+
+    #[test]
+    fn dns_txt_presentation_is_normalized_within_one_record_only() {
+        let name = "_acme-challenge.api.example.org";
+        let answer = |data: &str| {
+            json!({"Status":0, "Answer":[
+                {"name":name,"type":5,"data":"xY-z_"},
+                {"name":name,"type":16,"data":"\"z_\""},
+                {"name":name.to_uppercase()+".","type":16,"data":data}
+            ]})
+        };
+        for data in ["xY-z_", "\"xY-z_\"", " \"xY-\"  \"z_\" ", "\"xY-\"\"z_\""] {
+            assert_eq!(
+                txt_status(&answer(data), name, "xY-z_").unwrap(),
+                Propagation::Visible
+            );
+        }
+        for data in ["\"xY-\"", "\"xY-z_", "\"xY-z_\"junk", "\"xY- z_\"", "xy-z_"] {
+            assert!(matches!(
+                txt_status(&answer(data), name, "xY-z_").unwrap(),
+                Propagation::Pending(_)
+            ));
+        }
+        let mut error = answer("xY-z_");
+        for code in [2, 3] {
+            error["Status"] = json!(code);
+            assert!(matches!(
+                txt_status(&error, name, "xY-z_").unwrap(),
+                Propagation::Pending(_)
+            ));
+        }
+        error["Status"] = json!(0);
+        error["TC"] = json!(true);
+        assert!(matches!(
+            txt_status(&error, name, "xY-z_").unwrap(),
+            Propagation::Pending(_)
+        ));
+    }
+
+    fn doh(status: u16, body: &'static str) -> reqwest::Result<reqwest::Response> {
+        Ok(http::Response::builder()
+            .status(status)
+            .body(body)
+            .unwrap()
+            .into())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn propagation_survives_negative_caching_and_transient_resolver_failures() -> Result<()> {
+        let name = "_acme-challenge.api.example.org";
+        let start = Instant::now();
+        let mut attempt = 0;
+        wait_for_txt(name, || {
+            attempt += 1;
+            let answer = match attempt {
+                1 => doh(429, ""),
+                2 => doh(503, ""),
+                3 => doh(200, r#"{"Status":2}"#),
+                4 => doh(200, r#"{"Status":0}"#),
+                _ if start.elapsed().as_secs() < 200 => doh(200, r#"{"Status":3}"#),
+                _ => doh(200, r#"{"Status":0,"Answer":[{"name":"_acme-challenge.api.example.org.","type":16,"data":"\"xYz\""}]}"#),
+            };
+            dns_answer(answer, name, "xYz")
+        }).await?;
+        assert_eq!(start.elapsed(), Duration::from_secs(200));
+        assert_eq!(attempt, 40);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn propagation_deadline_covers_slow_requests_and_reports_only_safe_details() {
+        let name = "_acme-challenge.slow.example.org";
+        for stalled in [true, false] {
+            let start = Instant::now();
+            let err = wait_for_txt(name, || async {
+                if stalled {
+                    std::future::pending::<()>().await;
+                }
+                dns_answer(doh(200, r#"{"Status":3}"#), name, "sentinel").await
+            })
+            .await
+            .unwrap_err();
+            let message = err.to_string();
+            assert_eq!(start.elapsed(), DNS_WAIT);
+            assert!(message.contains(name) && message.contains("attempts"));
+            assert!(message.contains(if stalled {
+                "request timed out"
+            } else {
+                "NXDOMAIN"
+            }));
+            assert!(!message.contains("sentinel"));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolver_rejection_and_invalid_json_do_not_wait_for_propagation() {
+        let name = "_acme-challenge.api.example.org";
+        for (code, body, reason) in [
+            (403, "sentinel", "HTTP 403"),
+            (200, "sentinel", "invalid DNS JSON"),
+            (200, r#"{"Status":5}"#, "DNS status 5"),
+            (200, r#"{"Answer":[]}"#, "missing DNS status"),
+        ] {
+            let start = Instant::now();
+            let err = wait_for_txt(name, || dns_answer(doh(code, body), name, "sentinel"))
+                .await
+                .unwrap_err();
+            let message = format!("{err:#}");
+            assert!(
+                message.contains(reason) && message.contains(name),
+                "{message}"
+            );
+            assert!(!message.contains("sentinel"));
+            assert_eq!(start.elapsed(), DNS_INTERVAL);
+        }
     }
 
     // tests/acme.sh runs this in Pebble's isolated network namespace. No

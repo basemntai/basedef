@@ -247,7 +247,11 @@ enum Secrets {
     /// Resolve installed references on each selected Host.
     Check,
     /// Read a pairing code from stdin for one Host.
-    PairHost,
+    PairHost {
+        /// Check the inviting daemon's version against this CLI and the Host before pairing.
+        #[arg(long)]
+        inviter_version: Option<String>,
+    },
     /// Initialize the explicitly configured Deadbolt adapter on this workstation.
     Init { vault: String },
 }
@@ -1098,8 +1102,11 @@ async fn dispatch(cli: Cli, mut m: Manifest) -> Result<()> {
             }
             return Ok(());
         }
-        Command::Secrets(Secrets::PairHost) => {
+        Command::Secrets(Secrets::PairHost { inviter_version }) => {
             ensure!(hosts.len() == 1, "select one Host with --host");
+            if let Some(version) = &inviter_version {
+                secrets::check_deadbolt_version(version)?;
+            }
             if report::unattended() {
                 ensure!(
                     !std::io::stdin().is_terminal(),
@@ -1114,6 +1121,15 @@ async fn dispatch(cli: Cli, mut m: Manifest) -> Result<()> {
                 !code.trim().is_empty(),
                 "missing Deadbolt pairing code on stdin"
             );
+            if inviter_version.is_some() {
+                let status = host::request(&m, &hosts[0], &Request::SecretsStatus).await?;
+                let expected = secrets::deadbolt_build();
+                ensure!(
+                    status.ends_with(&expected),
+                    "cannot confirm Deadbolt {expected} on {}; check `secrets status` and upgrade the Host before pairing",
+                    hosts[0]
+                );
+            }
             Request::Pair(code.trim().into())
         }
         Command::Secrets(Secrets::Init { vault }) => {

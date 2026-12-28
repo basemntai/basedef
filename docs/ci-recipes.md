@@ -4,6 +4,8 @@
 
 Use two clean jobs: one pushes an immutable image tag, the other requests a Release over pinned iroh with a **Deploy key**. The Host pulls using its own registry credential. `-P --skip-apply` leaves the installed Manifest and secrets in place, but isn't a permission boundary: the key is Host-admin access. If you prefer ordinary SSH, [bring your own private network path](#use-ssh-over-your-own-network).
 
+If you're replacing an older workflow, [remove its legacy Manifest policy and CI credentials first](upgrading.md#migrate-legacy-manifests-and-ci). This recipe doesn't use GitHub OIDC.
+
 ## Prepare the registry and Host
 
 Start with the [example Manifest](examples/basedef.yml). This recipe uses the Base `inference-demo`, an amd64 Host named `api`, and `./api/Dockerfile`. Use a separate registry hostname for `api` so only its Host needs this pull credential. Merge the following into the existing Manifest; retain the rest of the Service configuration and leave `control.transport` unset.
@@ -26,7 +28,7 @@ registry:
 
 Save as `.github/workflows/ship-api.yml`. Create [protected environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) `api-publish` and `production`, restricted to `main`. Require independent approval for production. Store `API_PUSH_TOKEN` only in `api-publish` and `BASEDEF_API_DEPLOY_KEY` only in `production`. Protect the workflow, [hooks](hooks.md), Dockerfile and image inputs from untrusted changes.
 
-Use `basedef-x86_64-unknown-linux-musl.gz` from the [v0.16.2 release](https://github.com/basemntai/basedef/releases/tag/v0.16.2) or your trusted HTTPS mirror. Set repository variables `BASEDEF_CLI_URL` to that asset's fixed URL and `BASEDEF_CLI_SHA256` to its independently reviewed lowercase SHA-256 checksum. The workflow fails if they are missing or wrong. The [checkout action](https://github.com/actions/checkout/releases/tag/v7.0.1) is pinned. YAML aliases repeat the checkout and installation on the clean Deploy runner.
+Use `basedef-x86_64-unknown-linux-musl.gz` from the [v0.16.3 release](https://github.com/basemntai/basedef/releases/tag/v0.16.3) or your trusted HTTPS mirror. Set repository variables `BASEDEF_CLI_URL` to that asset's fixed URL and `BASEDEF_CLI_SHA256` to its independently reviewed lowercase SHA-256 checksum. The workflow fails if they are missing or wrong. The [checkout action](https://github.com/actions/checkout/releases/tag/v7.0.1) is pinned. YAML aliases repeat the checkout and installation on the clean Deploy runner.
 
 ```yaml
 name: Ship API
@@ -86,6 +88,7 @@ jobs:
         env:
           BASEDEF_DEPLOY_KEY: ${{ secrets.BASEDEF_API_DEPLOY_KEY }}
         run: |
+          set +x
           : "${BASEDEF_DEPLOY_KEY:?missing production Deploy key}"
           basedef --jsonl --host api deploy api -P --version "$GITHUB_SHA" --skip-apply
 ```

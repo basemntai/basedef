@@ -48,7 +48,7 @@ Operators normally use Docker over SSH or the context for `address: local`. `BAS
 
 ## Local CLI updates
 
-`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.16.2` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For a Host, use `basedef --host api host upgrade` instead.
+`basedef upgrade [--check] [--version TAG]` updates only the executable you invoked. No Manifest or Host access. Default: latest stable release. Use `--check` to compare versions without installing, `--version v0.16.3` or `BASEDEF_VERSION` to pin a target, and `BASEDEF_DOWNLOAD_BASE` for a trusted HTTPS or local `file:///` mirror. No automatic downgrades. For a Host, use `basedef --host api host upgrade` instead.
 
 ## Project and Manifest
 
@@ -239,8 +239,8 @@ basedef --host db accessory exec redis redis-cli ping
 | `basedef deploy-key list` | List trusted names and public keys on selected Hosts. |
 | `basedef deploy-key revoke NAME` | Remove the named key from selected Hosts. Denies new authorizations; doesn't roll back a Release or invalidate a Wire lease already issued. |
 | `basedef secrets init <vault>` | Run local `deadbolt init` for an explicitly configured Deadbolt vault. Not needed for dotenv or 1Password. |
-| `basedef secrets pair-host` | Pair a Deadbolt device. Select exactly one Host, for example `--host api`. Supply the code on stdin. |
-| `basedef secrets status` | Report Deadbolt state or the installed Host's reference count, never values. |
+| `basedef secrets pair-host [--inviter-version VERSION]` | Pair one Host (`--host api`) with a code on stdin. Pass the inviting daemon's release to require matching CLI and running Host pins before sending the code. |
+| `basedef secrets status` | Report Deadbolt state, verified running version and daemon protocol, or the installed Host's reference count. Never prints secret values. |
 | `basedef secrets check` | Resolve installed Host references without printing values. Can contact external providers. |
 | `basedef registry login` | Log the local builder in using the configured `env://` or `dotenv://` password over stdin. |
 | `basedef registry logout` | Log the local Docker client out of the configured registry. |

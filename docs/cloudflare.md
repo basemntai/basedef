@@ -62,7 +62,17 @@ basedef --host api host logs -n 50
 basedef --host api ingress logs -n 50
 ```
 
-For both Caddy and HAProxy, the agent creates temporary TXT records for pending authorizations, waits for public visibility via DNS over HTTPS, completes validation and removes its records. No Caddy plugin is needed. If propagation times out, check delegation and the Zone ID. During issuance, `dig +short TXT _acme-challenge.api.example.org` can help; an empty answer after cleanup is normal. The agent journals a unique record comment for interrupted cleanup. Restore DNS permissions and reconcile the same zone; don't delete other orders' TXT records.
+For both Caddy and HAProxy, the agent creates temporary TXT records for pending authorizations and checks each name through [Cloudflare DNS over HTTPS](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/). No Caddy plugin is needed. The first check is after 5 seconds, then 5 seconds between attempts. A lookup gets at most 10 seconds within a **five-minute propagation window**, not five minutes per hostname in sequence. Only a matching TXT value for every pending name advances the order to Let's Encrypt. Certificate issuance and cleanup take additional time.
+
+If validation stalls, read `basedef --host api host logs -n 50`. Progress starts after about 30 seconds. A propagation timeout identifies the name, resolver, attempt count and last observation, not the proof or API token.
+
+| Observation | What to check |
+| --- | --- |
+| `NXDOMAIN`, no TXT or only other values | Verify authoritative delegation, Zone ID, any `_acme-challenge` delegation and negative caching. Compare public and authoritative answers **during** issuance. Don't delete another order's records. |
+| `SERVFAIL`, timeout, connection failure, HTTP 429 or 5xx | The agent retries within the same window. Check DNSSEC, outbound HTTPS to `cloudflare-dns.com` and rate limits. |
+| Resolver rejection or malformed JSON | The agent stops early. Check for an HTTPS filter, redirect or DNS policy on the Host. This isn't a Cloudflare API permission error. |
+
+The agent removes its TXT records on success or failure. An empty answer after cleanup is normal. It journals a unique record comment for interrupted cleanup. Restore DNS permissions and reconcile the same zone if cleanup failed.
 
 After proxy activation the agent reads the zone's `settings/ssl`. It accepts `strict` and `origin_pull`. Off, Flexible and plain Full fail the audit by default; an unknown mode fails too. This is a settings check, not an origin request. A failed audit triggers an attempt to restore the previous proxy configuration if it changed.
 
